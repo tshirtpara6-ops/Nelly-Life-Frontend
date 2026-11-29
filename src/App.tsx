@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { STRINGS, type Lang } from './i18n';
 import { useTheme } from './useTheme';
-import { useSiteSettings, VERCEL_URL, type SiteSettings } from './siteSettings';
+import { useSiteSettings, VERCEL_URL, GATEWAY_URL, type SiteSettings } from './siteSettings';
 import { FACEBOOK_URL, formatTaka, PRODUCTS, type Product } from './data/products';
 
 /* ---------------------------------------------------------------------------
@@ -104,9 +104,10 @@ function Header({
   dark: boolean;
   toggleTheme: () => void;
 }) {
-  // Every nav link opens Vercel; Contact scrolls to the footer on this page.
+  // Home + the logo always go back to the Gateway (Jaber); Shop opens Vercel;
+  // Contact scrolls to the footer on this page.
   const navLinks = [
-    { label: t.home, href: VERCEL_URL, external: true },
+    { label: t.home, href: GATEWAY_URL, external: true },
     { label: t.shop, href: vercelShop, external: true },
     { label: t.contact, href: '#contact', external: false },
   ];
@@ -117,7 +118,7 @@ function Header({
             The wordmark is dark royal blue on transparent, so in dark mode
             it sits on a small light chip — the logo itself never changes. */}
         <a
-          href={VERCEL_URL}
+          href={GATEWAY_URL}
           className="inline-flex shrink-0 items-center whitespace-nowrap dark:rounded-md dark:bg-[#f4f5f2] dark:px-2 dark:py-1"
           aria-label="Neyli Life"
         >
@@ -359,7 +360,7 @@ function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4 lg:items-center">
           {/* Brand wordmark — same light chip as the header in dark mode. */}
           <div>
-            <a href={VERCEL_URL} className="inline-flex items-center dark:rounded-md dark:bg-[#f4f5f2] dark:px-2 dark:py-1" aria-label="Neyli Life">
+            <a href={GATEWAY_URL} className="inline-flex items-center dark:rounded-md dark:bg-[#f4f5f2] dark:px-2 dark:py-1" aria-label="Neyli Life">
               <img src={WORDMARK} alt="Neyli Life" className="h-7 w-auto" />
             </a>
             <p className="mt-3 text-xs leading-relaxed">
