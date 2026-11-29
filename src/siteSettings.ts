@@ -12,9 +12,10 @@
 // 2026-11-29). This resolves the old 60/120 vs 80/130 conflict: the live
 // settings win when they arrive, and Jaber sets the real numbers herself
 // in admin Settings. FREE_DELIVERY_MIN default ৳1300 (the gateway
-// trust-line value; the server does NOT apply a threshold today — see
-// checkout.ts — so the shop shows its own totals and the confirmation
-// always shows the server's authoritative numbers).
+// trust-line value; the server DOES apply the threshold — free only
+// when min > 0 AND subtotal >= min, 0 = off, db.ts:2813 — so the shop
+// shows its own totals and the confirmation always shows the server's
+// authoritative numbers).
 // bKash/Nagad numbers: shown ONLY when real. Live /api/settings today
 // returns "01XXXXXXXXX" placeholders, so the checkout shows a notice
 // instead of a number until Jaber sets the real ones in admin Settings.
@@ -269,13 +270,15 @@ export function useSiteSettings(): SiteSettings {
 }
 
 /** Shop-side delivery fee from settings: free when the subtotal reaches
-    the threshold, otherwise the settings fee for the zone. */
+    the threshold, otherwise the settings fee for the zone. Mirrors the
+    server rule (db.ts:2813): free ONLY when min > 0 AND subtotal >= min
+    — a min of 0 means free delivery is OFF, not "everything is free". */
 export function deliveryFeeFor(
   settings: SiteSettings,
   subtotal: number,
   zone: 'inside' | 'outside',
 ): number {
   if (subtotal <= 0) return 0;
-  if (subtotal >= settings.freeDeliveryMin) return 0;
+  if (settings.freeDeliveryMin > 0 && subtotal >= settings.freeDeliveryMin) return 0;
   return zone === 'inside' ? settings.deliveryChargeInside : settings.deliveryChargeOutside;
 }
