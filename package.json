@@ -4,7 +4,7 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1"
   },
-  "description": "Neyli Life \u2014 static storefront for Cloudflare Pages. No server, no database, orders via WhatsApp/Messenger.",
+  "description": "Neyli Life \u2014 static storefront for Cloudflare Pages. No server, no database, orders go through the website's own checkout into the admin.",
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.3.0",
@@ -19,6 +19,8 @@
   "scripts": {
     "build": "tsc -b && vite build",
     "dev": "vite",
+    "prebuild": "node scripts/fetch-seo.mjs",
+    "postbuild": "node scripts/inject-seo.mjs",
     "preview": "vite preview"
   },
   "type": "module",
