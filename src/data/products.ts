@@ -3,6 +3,8 @@ import linenShirtSky from '../assets/images/linen_shirt_sky.jpg';
 import poloNavy from '../assets/images/polo_navy.jpg';
 import chinosKhaki from '../assets/images/chinos_khaki.jpg';
 import panjabiCream from '../assets/images/panjabi_cream.jpg';
+import { DEMO_PRODUCTS } from './demoProducts';
+import type { SiteSettings } from '../siteSettings';
 
 export interface ProductColor {
   name: string;
@@ -41,6 +43,17 @@ export interface Product {
   audience?: Audience;
   /** New arrival — tee + linen shirt carry the gateway's 'new' badge. */
   isNew?: boolean;
+  /** Featured — no real product carries this today; the home hero falls
+      back to the section's first real product when none is flagged. */
+  featured?: boolean;
+  /** Demo filler (src/data/demoProducts.ts) — fills the home page and
+      shop grid so the site looks full. NEVER real stock: its cart/order
+      buttons are inert (demo guard in App.tsx addToCart / buyNow) and
+      checkout can never resolve a demo slug in the admin. The word
+      "demo" never appears on the storefront. */
+  demo?: boolean;
+  /** Demo catalogue id, e.g. "demo-tee-white" — also the slug. */
+  demoId?: string;
   fabric: string;
   fabricBn: string;
   detail: string;
@@ -62,6 +75,7 @@ export const PRODUCTS: Product[] = [
     price: 1250,
     group: 'topwear',
     isNew: true,
+    featured: true,
     fabric: '100% Combed Cotton · 180 GSM',
     fabricBn: '১০০% কম্বড কটন · ১৮০ জিএসএম',
     detail:
@@ -83,6 +97,7 @@ export const PRODUCTS: Product[] = [
     price: 1850,
     group: 'topwear',
     isNew: true,
+    featured: true,
     fabric: '100% Linen',
     fabricBn: '১০০% লিনেন',
     detail:
@@ -103,6 +118,7 @@ export const PRODUCTS: Product[] = [
     categoryBn: 'নিটওয়্যার',
     price: 1450,
     group: 'topwear',
+    featured: true,
     fabric: '100% Pique Cotton · 220 GSM',
     fabricBn: '১০০% পিকে কটন · ২২০ জিএসএম',
     detail:
@@ -163,5 +179,16 @@ export function formatTaka(n: number): string {
 }
 
 export function productBySlug(slug: string): Product | undefined {
-  return PRODUCTS.find((p) => p.slug === slug);
+  return [...PRODUCTS, ...DEMO_PRODUCTS].find((p) => p.slug === slug);
+}
+
+/** The products the storefront shows: the 5 real products PLUS the demo
+    fillers, filtered by the admin settings — demos show only while
+    site.showDemo is true, and any demoId in site.hiddenDemoIds is
+    hidden. Real products are never filtered. This merged list is what
+    Home, Shop, productBySlug (via App) and related-products use. */
+export function visibleProducts(site: SiteSettings): Product[] {
+  if (!site.showDemo) return PRODUCTS;
+  const hidden = new Set(site.hiddenDemoIds);
+  return [...PRODUCTS, ...DEMO_PRODUCTS.filter((p) => p.demoId && !hidden.has(p.demoId))];
 }
