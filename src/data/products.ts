@@ -43,8 +43,9 @@ export interface Product {
   audience?: Audience;
   /** New arrival — tee + linen shirt carry the gateway's 'new' badge. */
   isNew?: boolean;
-  /** Featured — no real product carries this today; the home hero falls
-      back to the section's first real product when none is flagged. */
+  /** Featured — the Tee, Linen Shirt and Polo carry this today; the home
+      hero uses the first featured real product, falling back to the
+      section's first real product when none is flagged. */
   featured?: boolean;
   /** Demo filler (src/data/demoProducts.ts) — fills the home page and
       shop grid so the site looks full. NEVER real stock: its cart/order
