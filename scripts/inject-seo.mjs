@@ -12,11 +12,16 @@
 // which point her edit wins on the next build. PRODUCT / CATEGORY
 // defaults are generated from live product data, so they apply as-is.
 //
-// og:image: the hero banner as built (dist/assets/demo-hero-banner-*),
-// absolutised — the admin record's ogImage is an admin-repo path
-// (/src/assets/…) that does not exist on this origin, so it is never
-// used verbatim. If no banner is found in dist, og:image is omitted
-// rather than pointing at a broken URL.
+// og:image precedence (same as the runtime hero in App.tsx), from the
+// values fetch-seo.mjs baked into src/seoRecords.json:
+// 1. the real hero image from admin Settings (Cloudinary URL) — always wins;
+// 2. the demo hero banner, ONLY while demo fillers are on (showDemo) and
+//    no real hero is set;
+// 3. otherwise the first real product photo (cotton tee).
+// The admin record's ogImage is an admin-repo path (/src/assets/…) that
+// does not exist on this origin, so it is never used verbatim. If no
+// candidate is found, og:image is omitted rather than pointing at a
+// broken URL.
 //
 // NEVER fails the build — any error leaves dist/index.html untouched.
 import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
@@ -26,11 +31,6 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ORIGIN = 'https://nelly-life-six.vercel.app';
 const STORE_NAME = 'Neyli Life';
-// Real social fallbacks — the same URLs the footer already links to.
-const FALLBACK_SOCIAL_LINKS = [
-  'https://www.facebook.com/neylilife',
-  'https://www.instagram.com/neyliilife',
-];
 
 function esc(s) {
   return String(s ?? '')
@@ -72,7 +72,7 @@ try {
   const recordsPath = join(ROOT, 'src', 'seoRecords.json');
   const payload = existsSync(recordsPath) ? JSON.parse(readFileSync(recordsPath, 'utf8')) : { records: {}, socialLinks: [] };
   const rec = payload.records?.['COLLECTION:home'] ?? null;
-  const socialLinks = payload.socialLinks?.length ? payload.socialLinks : FALLBACK_SOCIAL_LINKS;
+  const socialLinks = payload.socialLinks ?? [];
 
   // Existing static values are the defaults; a custom admin record wins.
   const existingTitle =
@@ -102,14 +102,20 @@ try {
   html = upsertMeta(html, 'property', 'og:url', `${ORIGIN}/`);
   html = upsertMeta(html, 'property', 'og:site_name', STORE_NAME);
 
-  // og:image — the built hero banner (hashed filename in dist/assets).
+  // og:image — real Settings hero first, demo banner only while demos
+  // are on, else the first real product photo.
   const assetsDir = join(ROOT, 'dist', 'assets');
-  let ogImage = null;
-  if (existsSync(assetsDir)) {
+  const heroImageUrl =
+    typeof payload.heroImageUrl === 'string' && /^https?:\/\//.test(payload.heroImageUrl)
+      ? payload.heroImageUrl
+      : '';
+  const showDemo = payload.showDemo !== false;
+  let ogImage = heroImageUrl || null;
+  if (!ogImage && existsSync(assetsDir)) {
     const files = readdirSync(assetsDir);
     const banner = files.find((f) => f.startsWith('demo-hero-banner-') && /\.jpe?g$/i.test(f));
     const product = files.find((f) => f.startsWith('cotton_tee_white-') && /\.jpe?g$/i.test(f));
-    const pick = banner ?? product ?? null;
+    const pick = (showDemo ? banner : null) ?? product ?? null;
     if (pick) ogImage = `${ORIGIN}/assets/${pick}`;
   }
   if (ogImage) {
