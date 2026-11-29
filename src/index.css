@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+/* Brand palette — decided by Jaber, 2026-11-29: blue + light black,
+   plus a warm yellow-red accent (orange) for the most important actions.
+   - Deep navy #0B2A4A: headers, hero, footer (dark sections)
+   - Logo blue #023386: brand wordmark
+   - Vivid royal blue #0C63E5 / bright #0C96FE: primary links, selections
+   - Light black #1D1F24: body ink, dark text
+   - Warm orange #F97316 / deep #EA580C: ONLY Order Now, Add to Cart,
+     price highlights and small badges — pops on both light and dark.
+   - Light orange #FDBA74: accent text on dark navy only.
+   No teal, no gold, no neon gradients anywhere. */
+@theme {
+  --font-display: "Cormorant Garamond", "Noto Serif Bengali", Georgia, serif;
+  --font-sans: "Manrope", "Noto Serif Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-pine: #0b2a4a;
+  --color-pine-soft: #14315c;
+  --color-royal: #0c63e5;
+  --color-royal-bright: #0c96fe;
+  --color-royal-deep: #023386;
+  --color-royal-soft: #dbeafe;
+  --color-accent: #f97316;
+  --color-accent-deep: #ea580c;
+  --color-accent-soft: #ffedd5;
+  --color-accent-light: #fdba74;
+  --color-stone: #f4f5f2;
+  --color-stone-dark: #e8e9e3;
+  --color-ink: #1d1f24;
+  --color-ink-soft: #3d444a;
+  --color-muted: #636b73;
+  --color-line: #dfe3e8;
+}
+
+@layer base {
+  html {
+    background-color: #f4f5f2;
+    color: #161a1d;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+  body {
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #0c63e5;
+    outline-offset: 2px;
+  }
+  img {
+    max-width: 100%;
+  }
+}
+
+@layer utilities {
+  .font-display {
+    font-family: var(--font-display);
+  }
+  .taka {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Hero entrance: one short CSS-only rise, no JS, no video. */
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.hero-anim {
+  animation: hero-rise 0.35s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-anim {
+    animation: none;
+  }
+}
