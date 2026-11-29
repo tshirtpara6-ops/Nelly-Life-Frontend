@@ -38,6 +38,7 @@ import {
   type SiteSettings,
 } from './siteSettings';
 import { useTheme } from './useTheme';
+import { applyPageSeo, seoForRoute } from './lib/seo';
 import {
   fetchConfirmation,
   placeOrder,
@@ -219,6 +220,16 @@ export default function App() {
   const product = route.view === 'product' ? visible.find((p) => p.slug === route.slug) : undefined;
   const announcement =
     site.announcementEnabled && (lang === 'bn' ? site.announcementTextBn : site.announcementTextEn);
+
+  /* SEO — per-route document meta (title, description, canonical,
+     Open Graph, JSON-LD) from the admin SEO records baked in at build
+     time (src/lib/seo.ts). Runs on every route change; the static
+     index.html already carries the home meta for crawlers. */
+  const heroImage = site.heroImageUrl || (site.showDemo ? DEMO_HERO_BANNER : undefined);
+  useEffect(() => {
+    applyPageSeo(seoForRoute(route, product, visible, heroImage));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, product, site]);
 
   return (
     <div lang={lang} className="min-h-screen bg-stone text-ink dark:bg-[#161a1d] dark:text-[#f0f2ed]">
