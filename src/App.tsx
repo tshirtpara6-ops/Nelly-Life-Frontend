@@ -118,6 +118,11 @@ function scrollToSection(e: React.MouseEvent<HTMLAnchorElement>, id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+// Per-line quantity cap (P3-7): the static catalogue carries no live
+// stock, so a sane per-order maximum keeps unfulfillable orders out of
+// the admin. The server still enforces real stock at order time.
+const MAX_QTY_PER_LINE = 10;
+
 export default function App() {
   const [lang, setLang] = useState<Lang>('bn');
   const [route, setRoute] = useState<Route>(parseHash);
@@ -144,8 +149,18 @@ export default function App() {
   });
   const [cartOpen, setCartOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
-  const [delivery, setDelivery] = useState<'inside' | 'outside'>('inside');
+  // Delivery zone persists across refreshes, next to the cart (P3-6):
+  // an "outside Dhaka" choice used to reset to inside and change the
+  // shown total on reload.
+  const [delivery, setDelivery] = useState<'inside' | 'outside'>(() => {
+    try {
+      return localStorage.getItem('neyli-delivery') === 'outside' ? 'outside' : 'inside';
+    } catch {
+      return 'inside';
+    }
+  });
   const [added, setAdded] = useState('');
+  const [demoNote, setDemoNote] = useState('');
 
   const t = STRINGS[lang];
 
@@ -168,6 +183,14 @@ export default function App() {
     localStorage.setItem('neyli-cart', JSON.stringify(cart));
   }, [cart]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('neyli-delivery', delivery);
+    } catch {
+      /* Private mode — the zone just resets next visit. */
+    }
+  }, [delivery]);
+
   const cartCount = cart.reduce((s, i) => s + i.qty, 0);
   const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   // Delivery fee comes from live admin Settings (fallback Dhaka ৳80 /
@@ -180,14 +203,28 @@ export default function App() {
   // cart/order buttons as real products, but pressing one does NOTHING —
   // no cart change, no drawer, no checkout, no network call, no order.
   // The guard sits at the TOP of both handlers, before any state change.
+  // Demo press feedback (P2-20): demo fillers show the same buttons as
+  // real products, but tapping one does nothing — now the customer sees
+  // a brief "not available yet" note instead of silence. No "demo"
+  // label anywhere the customer can see.
+  const flagDemoNote = (p: Product) => {
+    setDemoNote(p.slug);
+    window.setTimeout(() => setDemoNote(''), 2500);
+  };
+
   function addToCart(p: Product, color: ProductColor, size: string, qty = 1) {
-    if (p.demo) return;
+    if (p.demo) {
+      flagDemoNote(p);
+      return;
+    }
     const key = p.slug + '|' + color.name + '|' + size;
     setCart((prev) => {
       const found = prev.find((i) => i.slug + '|' + i.color + '|' + i.size === key);
       if (found) {
         return prev.map((i) =>
-          i.slug + '|' + i.color + '|' + i.size === key ? { ...i, qty: i.qty + qty } : i,
+          i.slug + '|' + i.color + '|' + i.size === key
+            ? { ...i, qty: Math.min(MAX_QTY_PER_LINE, i.qty + qty) }
+            : i,
         );
       }
       return [
@@ -201,7 +238,7 @@ export default function App() {
           size,
           price: p.price,
           image: p.image,
-          qty,
+          qty: Math.min(MAX_QTY_PER_LINE, qty),
         },
       ];
     });
@@ -211,7 +248,10 @@ export default function App() {
   }
 
   function buyNow(p: Product, color: ProductColor, size: string, qty = 1) {
-    if (p.demo) return;
+    if (p.demo) {
+      flagDemoNote(p);
+      return;
+    }
     addToCart(p, color, size, qty);
     setCartOpen(false);
     go('checkout');
@@ -221,7 +261,11 @@ export default function App() {
     setCart((prev) =>
       qty <= 0
         ? prev.filter((i) => !(i.slug === slug && i.color === color && i.size === size))
-        : prev.map((i) => (i.slug === slug && i.color === color && i.size === size ? { ...i, qty } : i)),
+        : prev.map((i) =>
+            i.slug === slug && i.color === color && i.size === size
+              ? { ...i, qty: Math.min(MAX_QTY_PER_LINE, qty) }
+              : i,
+          ),
     );
   }
 
@@ -260,6 +304,7 @@ export default function App() {
         setMobileNav={setMobileNav}
         dark={dark}
         toggleTheme={toggleTheme}
+        isCheckout={route.view === 'checkout'}
       />
       <main>
         {route.view === 'home' && (
@@ -276,13 +321,14 @@ export default function App() {
             lang={lang}
             onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])}
             added={added}
+            demoNote={demoNote}
             site={site}
             initialCategory={route.category}
             initialAudience={route.audience}
           />
         )}
         {route.view === 'product' && product && (
-          <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} onBuyNow={buyNow} site={site} />
+          <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} onBuyNow={buyNow} site={site} demoNote={demoNote} />
         )}
         {route.view === 'product' && !product && (
           <div className="mx-auto max-w-3xl px-4 py-24 text-center">
@@ -360,6 +406,7 @@ function Header({
   setMobileNav,
   dark,
   toggleTheme,
+  isCheckout,
 }: {
   t: Record<string, string>;
   lang: Lang;
@@ -370,68 +417,72 @@ function Header({
   setMobileNav: (v: boolean) => void;
   dark: boolean;
   toggleTheme: () => void;
+  // On the checkout route the How/Contact sections are not rendered, so
+  // their nav links would do nothing (P2-25) — hide them there.
+  isCheckout: boolean;
 }) {
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-stone/95 backdrop-blur dark:border-[#2e3237] dark:bg-[#1d1f24]/95">
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-6">
         <button
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-stone-dark dark:hover:bg-[#26292e] lg:hidden"
+          className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-full hover:bg-stone-dark dark:hover:bg-[#26292e] sm:min-h-11 sm:min-w-11 lg:hidden"
           onClick={() => setMobileNav(!mobileNav)}
           aria-label="Menu"
         >
-          {mobileNav ? <X size={22} /> : <Menu size={22} />}
+          {mobileNav ? <X size={20} /> : <Menu size={20} />}
         </button>
         {/* Logo + Home NEVER go back to the shop home — they go to the
             Gateway (nelly-life-gateway.pages.dev), the site's front door. */}
-        <a href={GATEWAY_URL} className="flex items-center gap-2.5" onClick={() => setMobileNav(false)}>
+        {/* Real logo image on EVERY page (Jaber, 2026-11-29): the wordmark
+            SVG, never font text — light wordmark in light mode, white
+            wordmark in dark mode. One line always: the link never wraps
+            and the image never shrinks, so "Neyli Life" stays whole on
+            phones; the header controls shrink instead (see below). */}
+        <a href={GATEWAY_URL} className="flex shrink-0 items-center whitespace-nowrap" onClick={() => setMobileNav(false)}>
           <img
-            src="./assets/aistudio/nylilifeicon_for_light_b_6da83587.svg"
+            src={dark ? './assets/aistudio/nylilife_for_dark_footer.svg' : './assets/aistudio/nylilifebg_for_light_b_7d91a838.svg'}
             alt="Neyli Life"
-            className="h-9 w-9 dark:hidden"
+            className="h-[18px] w-auto shrink-0 sm:h-7"
           />
-          <img
-            src="./assets/aistudio/nylilifeicon_for_dark_b_dd328533.svg"
-            alt="Neyli Life"
-            className="hidden h-9 w-9 dark:block"
-          />
-          <span className="font-display text-2xl font-semibold tracking-wide text-pine dark:text-[#f0f2ed]">
-            Neyli <span className="text-royal dark:text-[#0c96fe]">Life</span>
-          </span>
         </a>
         <nav className="ml-6 hidden items-center gap-6 text-sm font-medium lg:flex">
           <a href={GATEWAY_URL} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
           <a href="#/shop" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.shop}</a>
-          <a href="#how" onClick={(e) => scrollToSection(e, 'how')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.howToOrder}</a>
-          <a href="#contact" onClick={(e) => scrollToSection(e, 'contact')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.contact}</a>
+          {!isCheckout && (
+            <>
+              <a href="#how" onClick={(e) => scrollToSection(e, 'how')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.howToOrder}</a>
+              <a href="#contact" onClick={(e) => scrollToSection(e, 'contact')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.contact}</a>
+            </>
+          )}
         </nav>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             onClick={toggleTheme}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-line bg-white hover:bg-stone-dark dark:border-[#2e3237] dark:bg-[#26292e] dark:hover:bg-[#2e3237]"
+            className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-full border border-line bg-white hover:bg-stone-dark dark:border-[#2e3237] dark:bg-[#26292e] dark:hover:bg-[#2e3237] sm:min-h-11 sm:min-w-11"
             aria-label={dark ? 'Light mode' : 'Dark mode'}
           >
-            {dark ? <Sun size={20} /> : <Moon size={20} />}
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <div className="flex rounded-full border border-line bg-white p-1 text-xs font-semibold dark:border-[#2e3237] dark:bg-[#26292e]">
+          <div className="flex shrink-0 rounded-full border border-line bg-white p-1 text-[11px] font-semibold dark:border-[#2e3237] dark:bg-[#26292e] sm:text-xs">
             <button
               onClick={() => setLang('bn')}
-              className={`min-h-8 rounded-full px-3 ${lang === 'bn' ? 'bg-royal text-white' : 'text-ink-soft dark:text-[#c9cdc4]'}`}
+              className={`min-h-8 rounded-full px-2 sm:px-3 ${lang === 'bn' ? 'bg-royal text-white' : 'text-ink-soft dark:text-[#c9cdc4]'}`}
             >
               বাংলা
             </button>
             <button
               onClick={() => setLang('en')}
-              className={`min-h-8 rounded-full px-3 ${lang === 'en' ? 'bg-royal text-white' : 'text-ink-soft dark:text-[#c9cdc4]'}`}
+              className={`min-h-8 rounded-full px-2 sm:px-3 ${lang === 'en' ? 'bg-royal text-white' : 'text-ink-soft dark:text-[#c9cdc4]'}`}
             >
               EN
             </button>
           </div>
           <button
             onClick={onCart}
-            className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-royal text-white"
+            className="relative inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-full bg-royal text-white sm:min-h-11 sm:min-w-11"
             aria-label={t.cart}
           >
-            <ShoppingBag size={20} />
+            <ShoppingBag size={18} />
             {cartCount > 0 && (
               <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-[11px] font-bold text-white">
                 {cartCount}
@@ -445,8 +496,12 @@ function Header({
           <div className="flex flex-col gap-1 text-base font-medium">
             <a href={GATEWAY_URL} onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.home}</a>
             <a href="#/shop" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.shop}</a>
-            <a href="#how" onClick={(e) => { setMobileNav(false); scrollToSection(e, 'how'); }} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.howToOrder}</a>
-            <a href="#contact" onClick={(e) => { setMobileNav(false); scrollToSection(e, 'contact'); }} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.contact}</a>
+            {!isCheckout && (
+              <>
+                <a href="#how" onClick={(e) => { setMobileNav(false); scrollToSection(e, 'how'); }} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.howToOrder}</a>
+                <a href="#contact" onClick={(e) => { setMobileNav(false); scrollToSection(e, 'contact'); }} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.contact}</a>
+              </>
+            )}
           </div>
         </nav>
       )}
@@ -484,12 +539,11 @@ function Home({
           <img
             src={site.heroImageUrl || (site.showDemo ? DEMO_HERO_BANNER : hero.gallery[0])}
             alt={lang === 'bn' ? hero.nameBn : hero.name}
-            width={1600}
-            height={1000}
+            width={2736}
+            height={912}
             fetchPriority="high"
             loading="eager"
             decoding="async"
-            sizes="100vw"
             className="h-[60vh] min-h-[380px] w-full object-cover sm:h-[66vh]"
           />
         </a>
@@ -524,7 +578,7 @@ function Home({
           {CATEGORIES.map((c) => (
             <a
               key={c}
-              href="#/shop"
+              href={`#/shop/category/${encodeURIComponent(c)}`}
               className="inline-flex min-h-11 items-center rounded-full border border-line bg-white px-5 text-sm font-semibold hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
             >
               {c}
@@ -630,7 +684,8 @@ function HomeSections({
     sections.push({ key: 'new', eyebrow: 'NEW', title: t.newArrivals, products: newList, hero: false });
   }
 
-  // 2) Featured — real featured first (none today), then demo featured.
+  // 2) Featured — real featured first (tee, linen shirt, polo carry the
+  // flag today), then demo featured.
   const featuredList = [...real.filter((p) => p.featured), ...demos.filter((p) => p.featured)];
   if (featuredList.length > 0) {
     sections.push({
@@ -680,6 +735,13 @@ function HomeSectionBlock({
   const thumbs = hero
     ? section.products.filter((p) => p.slug !== hero.slug).slice(0, 6)
     : section.products.slice(0, 10);
+  // View More / section-name link (P2-24): a group section opens its own
+  // first category, not the unfiltered shop; New Arrivals / Featured span
+  // categories, so they keep the generic shop link.
+  const shopLink =
+    section.key.startsWith('group-') && section.products[0]
+      ? `#/shop/category/${encodeURIComponent(section.products[0].category)}`
+      : '#/shop';
   return (
     <section className="mx-auto max-w-6xl px-4 py-2 sm:px-6 md:py-3">
       {/* Thin eyebrow label only (Jaber, 2026-11-29: keep the thin
@@ -691,7 +753,7 @@ function HomeSectionBlock({
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-deep">{section.eyebrow}</p>
           {!hero && (
             <h2 className="mt-1 text-base font-semibold text-pine dark:text-[#f0f2ed]">
-              <a href="#/shop" className="transition-colors hover:text-royal dark:hover:text-[#0c96fe]">
+              <a href={shopLink} className="transition-colors hover:text-royal dark:hover:text-[#0c96fe]">
                 {section.title}
               </a>
             </h2>
@@ -722,7 +784,7 @@ function HomeSectionBlock({
                 light (Jaber, 2026-11-29, FabriLife screenshot). Tapping
                 it opens the shop. */}
             <a
-              href="#/shop"
+              href={shopLink}
               className="absolute bottom-3 left-3 z-10 max-w-[85%] truncate text-sm font-medium text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.6)] transition-opacity hover:opacity-85 sm:text-base"
             >
               {section.title}
@@ -735,7 +797,7 @@ function HomeSectionBlock({
       </div>
       <div className="mt-2 flex justify-end">
         <a
-          href="#/shop"
+          href={shopLink}
           className="inline-flex min-h-11 items-center gap-1 rounded-md border border-line bg-white px-4 text-sm font-semibold shadow-sm transition-colors hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
         >
           {t.viewMore} <ChevronRight size={15} />
@@ -786,6 +848,7 @@ function ProductCard({
   product,
   onAdd,
   added,
+  demoNote,
   badge,
   layout,
   site,
@@ -795,6 +858,7 @@ function ProductCard({
   product: Product;
   onAdd: (p: Product) => void;
   added: boolean;
+  demoNote: boolean;
   badge?: string;
   layout: 'home' | 'shop';
   site: SiteSettings;
@@ -864,6 +928,11 @@ function ProductCard({
               {added ? <Check size={17} /> : <ShoppingBag size={17} />}
             </button>
           </div>
+          {demoNote && (
+            <p className="mt-2 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">
+              {lang === 'bn' ? 'এই পণ্যটি এখনো পাওয়া যাচ্ছে না' : 'Not available yet'}
+            </p>
+          )}
         </div>
       </article>
     );
@@ -917,6 +986,11 @@ function ProductCard({
             {t.viewProduct}
           </a>
         </div>
+        {demoNote && (
+          <p className="mt-3 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">
+            {lang === 'bn' ? 'এই পণ্যটি এখনো পাওয়া যাচ্ছে না' : 'Not available yet'}
+          </p>
+        )}
       </div>
     </article>
   );
@@ -946,6 +1020,7 @@ function Shop({
   lang,
   onAdd,
   added,
+  demoNote,
   site,
   initialCategory,
   initialAudience,
@@ -954,6 +1029,7 @@ function Shop({
   lang: Lang;
   onAdd: (p: Product) => void;
   added: string;
+  demoNote: string;
   site: SiteSettings;
   initialCategory?: string;
   initialAudience?: string;
@@ -1091,22 +1167,26 @@ function Shop({
             />
           </div>
 
-          {/* Audience filter pills — Men / Women / Teens / Kids (separate). */}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {AUDIENCE_PILLS.map(({ key, labelKey }) => (
-              <button
-                key={key || 'all'}
-                onClick={() => setAud(key)}
-                className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
-                  aud === key
-                    ? 'bg-royal text-white'
-                    : 'border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
-                }`}
-              >
-                {t[labelKey]}
-              </button>
-            ))}
-          </div>
+          {/* Audience filter pills — Men / Women / Teens / Kids (separate).
+              Hidden entirely while no product carries an audience (P1-14):
+              every pill would only ever show the empty state. */}
+          {all.some((p) => !!p.audience) && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {AUDIENCE_PILLS.map(({ key, labelKey }) => (
+                <button
+                  key={key || 'all'}
+                  onClick={() => setAud(key)}
+                  className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
+                    aud === key
+                      ? 'bg-royal text-white'
+                      : 'border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                  }`}
+                >
+                  {t[labelKey]}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Category chips row with counts */}
           <div className="mt-3 flex flex-wrap gap-2">
@@ -1151,9 +1231,9 @@ function Shop({
               </button>
             </div>
           ) : (
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
               {list.map((p) => (
-                <ProductCard key={p.id} t={t} lang={lang} product={p} onAdd={onAdd} added={added === p.slug} layout="shop" site={site} />
+                <ProductCard key={p.id} t={t} lang={lang} product={p} onAdd={onAdd} added={added === p.slug} demoNote={demoNote === p.slug} layout="shop" site={site} />
               ))}
             </div>
           )}
@@ -1172,6 +1252,7 @@ function ProductDetail({
   onAdd,
   onBuyNow,
   site,
+  demoNote,
 }: {
   t: Record<string, string>;
   lang: Lang;
@@ -1179,6 +1260,7 @@ function ProductDetail({
   onAdd: (p: Product, color: ProductColor, size: string, qty: number) => void;
   onBuyNow: (p: Product, color: ProductColor, size: string, qty: number) => void;
   site: SiteSettings;
+  demoNote: string;
 }) {
   const [color, setColor] = useState(product.colors[0]);
   const [size, setSize] = useState(product.sizes[0]);
@@ -1302,7 +1384,7 @@ function ProductDetail({
               </button>
               <span className="w-8 text-center font-bold">{qty}</span>
               <button
-                onClick={() => setQtyState(qty + 1)}
+                onClick={() => setQtyState(Math.min(MAX_QTY_PER_LINE, qty + 1))}
                 className="inline-flex min-h-11 min-w-11 items-center justify-center"
                 aria-label="Increase"
               >
@@ -1335,6 +1417,11 @@ function ProductDetail({
               {t.buyNow}
             </button>
           </div>
+          {demoNote === product.slug && (
+            <p className="mt-3 text-sm font-semibold text-[#b45309] dark:text-[#fbbf24]">
+              {lang === 'bn' ? 'এই পণ্যটি এখনো পাওয়া যাচ্ছে না' : 'Not available yet'}
+            </p>
+          )}
           <p className="mt-4 text-sm text-muted dark:text-[#9aa0a6]">
             {t.delivery}: {lang === 'bn'
               ? `ঢাকার ভেতরে ${formatTaka(site.deliveryChargeInside)}, বাইরে ${formatTaka(site.deliveryChargeOutside)}`
@@ -1360,6 +1447,7 @@ function ProductDetail({
                 product={p}
                 onAdd={(pp) => onAdd(pp, pp.colors[0], pp.sizes[0], 1)}
                 added={false}
+                demoNote={demoNote === p.slug}
                 layout="shop"
                 site={site}
               />
@@ -1427,11 +1515,15 @@ function ContactSection({ t, lang, site }: { t: Record<string, string>; lang: La
           <p className="mt-3 font-semibold">{t.emailUs}</p>
           <p className="mt-1 break-all font-bold">{site.contactEmail}</p>
         </a>
-        <a href={site.facebookUrl} target="_blank" rel="noreferrer" className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
-          <Facebook size={20} className="text-royal dark:text-[#0c96fe]" />
-          <p className="mt-3 font-semibold">{t.facebook}</p>
-          <p className="mt-1 font-bold">facebook.com/neylilife</p>
-        </a>
+        {/* Facebook contact card — only when a real URL is set in Settings
+            (same guard as the footer icons; never an empty href). */}
+        {site.facebookUrl && (
+          <a href={site.facebookUrl} target="_blank" rel="noreferrer" className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+            <Facebook size={20} className="text-royal dark:text-[#0c96fe]" />
+            <p className="mt-3 font-semibold">{t.facebook}</p>
+            <p className="mt-1 font-bold">facebook.com/neylilife</p>
+          </a>
+        )}
         <div className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
           <Truck size={20} className="text-royal dark:text-[#0c96fe]" />
           <p className="mt-3 font-semibold">{lang === 'bn' ? 'ঠিকানা' : 'Address'}</p>
@@ -1511,13 +1603,11 @@ function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site
         <div className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
           {/* Col 1: logo + tagline + shop link + customer service */}
           <div>
-            {/* Footer logo: NO background chip — the dark icon sits
-                directly on the deep-navy footer. */}
-            <a href={GATEWAY_URL} className="inline-flex items-center gap-2.5" aria-label="Neyli Life">
-              <img src="./assets/aistudio/nylilifeicon_for_dark_b_dd328533.svg" alt="Neyli Life" className="h-9 w-9" />
-              <span className="font-display text-2xl font-semibold">
-                Neyli <span className="text-accent-light">Life</span>
-              </span>
+            {/* Footer logo: the REAL wordmark image (white + orange on the
+                deep-navy footer), same as the gateway footer — never font
+                text, on every page. */}
+            <a href={GATEWAY_URL} className="inline-flex shrink-0 items-center whitespace-nowrap" aria-label="Neyli Life">
+              <img src="./assets/aistudio/nylilife_for_dark_footer.svg" alt="Neyli Life" className="h-7 w-auto shrink-0" />
             </a>
             <p className="mt-4 text-sm leading-relaxed text-[#f0f2ed]/70">
               {lang === 'bn' ? site.brandTaglineBn : site.brandTagline}
@@ -1619,28 +1709,33 @@ function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site
           <div>
             <h3 className="text-base font-medium">{t.footerFollow}</h3>
             {/* Follow Us — Facebook, Instagram, TikTok, YouTube, X, Threads.
-                The URLs come from admin Settings; TikTok, YouTube, X and
-                Threads show ONLY when a real URL is set — never a guessed
-                handle. Facebook/Instagram fall back to the known profiles. */}
+                The URLs come from admin Settings; EVERY icon shows ONLY
+                when a real URL is set there — never a guessed handle and
+                never an empty href (Batch A/B removed the hardcoded
+                fallbacks, so an unset URL renders no icon at all). */}
             <div className="mt-4 flex flex-wrap gap-3">
-              <a
-                href={site.facebookUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Facebook"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
-              >
-                <Facebook className="h-5 w-5 text-[#f0f2ed]/70" />
-              </a>
-              <a
-                href={site.instagramUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Instagram"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
-              >
-                <Instagram className="h-5 w-5 text-[#f0f2ed]/70" />
-              </a>
+              {site.facebookUrl && (
+                <a
+                  href={site.facebookUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Facebook"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+                >
+                  <Facebook className="h-5 w-5 text-[#f0f2ed]/70" />
+                </a>
+              )}
+              {site.instagramUrl && (
+                <a
+                  href={site.instagramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Instagram"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+                >
+                  <Instagram className="h-5 w-5 text-[#f0f2ed]/70" />
+                </a>
+              )}
               {site.tiktokUrl && (
                 <a
                   href={site.tiktokUrl}
@@ -1948,13 +2043,55 @@ function CheckoutView({
   const [missing, setMissing] = useState<MissingItem[]>([]);
   const [busy, setBusy] = useState<'idle' | 'resolving' | 'placing'>('idle');
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
+  // Shop-side total at submit time (P2-19): the cart is cleared on
+  // success, so the estimate must be captured before placeOrder.
+  const [submittedTotal, setSubmittedTotal] = useState<number | null>(null);
 
   // The payment number shown comes from admin Settings — and ONLY when it
   // is a real number. Live settings today hold the "01XXXXXXXXX"
   // placeholder, so no number is shown until Jaber sets the real one.
-  const payNumber = payment === 'BKASH' ? site.bkashNumber : payment === 'NAGAD' ? site.nagadNumber : '';
+  const payNumberFor = (m: 'COD' | 'BKASH' | 'NAGAD') =>
+    m === 'BKASH' ? site.bkashNumber : m === 'NAGAD' ? site.nagadNumber : '';
+  const payNumber = payNumberFor(payment);
   const payInstructions =
     payment === 'BKASH' ? site.bkashInstructions : payment === 'NAGAD' ? site.nagadInstructions : '';
+
+  // Payment enable flags (M-P2-1; admin Settings — being added by the fix
+  // coordinator). A missing flag means ENABLED, so these guards work
+  // before and after the flags land in SiteSettings.
+  const payFlags = site as unknown as { codEnabled?: boolean; bkashEnabled?: boolean; nagadEnabled?: boolean };
+  const isPaymentEnabled = (m: 'COD' | 'BKASH' | 'NAGAD') =>
+    m === 'COD' ? payFlags.codEnabled !== false : m === 'BKASH' ? payFlags.bkashEnabled !== false : payFlags.nagadEnabled !== false;
+  const anyPaymentEnabled = isPaymentEnabled('COD') || isPaymentEnabled('BKASH') || isPaymentEnabled('NAGAD');
+  const showPayment = (m: 'COD' | 'BKASH' | 'NAGAD') => (anyPaymentEnabled ? isPaymentEnabled(m) : m === 'COD');
+  // If the selected method was switched off in Settings, move to the
+  // first enabled one (COD is the default, so this only fires when an
+  // admin actually turns a method off).
+  useEffect(() => {
+    if (anyPaymentEnabled && !isPaymentEnabled(payment)) {
+      const first = (['COD', 'BKASH', 'NAGAD'] as const).find(isPaymentEnabled);
+      if (first) setPayment(first);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payFlags.codEnabled, payFlags.bkashEnabled, payFlags.nagadEnabled]);
+
+  // Server errors arrive in English (H-P2-3) — map the known ones to the
+  // Bengali strings the customer already sees; anything unknown falls
+  // back to the generic order-failed message, never a raw server string.
+  const mapOrderError = (err: unknown): string => {
+    if (err instanceof Error) {
+      if (err.name === 'AbortError' || /failed to fetch|network ?error|network request failed/i.test(err.message)) {
+        return t.errNetwork;
+      }
+      const m = err.message.toLowerCase();
+      if (m.includes('valid customer name')) return t.errName;
+      if (m.includes('valid mobile')) return t.errPhone;
+      if (m.includes('complete delivery address')) return t.errAddress;
+      if (m.includes('delivery district')) return t.errDistrict;
+      if (m.includes('cart is empty')) return t.errEmptyCart;
+    }
+    return t.errOrderFailed;
+  };
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1969,7 +2106,9 @@ function CheckoutView({
       setError(t.errName);
       return;
     }
-    if (phone.replace(/\D/g, '').length < 8) {
+    // Bangladeshi mobile: 01XXXXXXXXX, or 8801XXXXXXXXX (P3-5).
+    const phoneDigits = phone.replace(/\D/g, '');
+    if (!/^(?:880)?01[3-9]\d{8}$/.test(phoneDigits)) {
       setError(t.errPhone);
       return;
     }
@@ -1977,8 +2116,16 @@ function CheckoutView({
       setError(t.errAddress);
       return;
     }
-    if (delivery === 'outside' && !district.trim()) {
+    // District is required for BOTH zones now (P2-14): the server decides
+    // the fee from the district string, and Dhaka orders need the area too.
+    if (!district.trim()) {
       setError(t.errDistrict);
+      return;
+    }
+    // No destination number, no bKash/Nagad order (P1-16) — belt and
+    // braces behind the disabled buttons below.
+    if (payment !== 'COD' && !payNumberFor(payment)) {
+      setError(t.paymentNumberNotSet);
       return;
     }
     if (payment !== 'COD' && (!senderNumber.trim() || !transactionId.trim())) {
@@ -1997,10 +2144,12 @@ function CheckoutView({
 
     // 2) Place the order on the website's own API.
     setBusy('placing');
+    setSubmittedTotal(total);
     try {
       // The server decides Inside/Outside from the district string, so
-      // send exactly 'Inside Dhaka' or 'Outside Dhaka (<district>)'.
-      const districtValue = delivery === 'inside' ? 'Inside Dhaka' : `Outside Dhaka (${district.trim()})`;
+      // send 'Inside Dhaka (<district>)' or 'Outside Dhaka (<district>)'
+      // — the district is collected for both zones now (P2-14).
+      const districtValue = delivery === 'inside' ? `Inside Dhaka (${district.trim()})` : `Outside Dhaka (${district.trim()})`;
       const order = await placeOrder({
         customerName: name.trim(),
         customerPhone: phone.trim(),
@@ -2017,10 +2166,20 @@ function CheckoutView({
       // does not apply the free-delivery threshold.
       setPlaced(order);
       onOrderPlaced();
+      // Stash the checkout phone for Track Order (H-P2-9): the Track Order
+      // page prefills it from here — never in the URL. Key shared with
+      // TrackOrderPage: 'neyli-track-phone'.
+      try {
+        sessionStorage.setItem('neyli-track-phone', phone.trim());
+      } catch {
+        /* Private mode — Track Order will just ask for the number. */
+      }
       // Best-effort: fetch the public receipt for the confirmation view.
-      fetchConfirmation(order.orderCode).catch(() => null);
+      // The server requires the registered phone (P1-2) — without it the
+      // call 404s and simply returns null.
+      fetchConfirmation(order.orderCode, phone.trim()).catch(() => null);
     } catch (err) {
-      setError(err instanceof Error && err.message !== 'order-failed' ? err.message : t.errOrderFailed);
+      setError(mapOrderError(err));
     } finally {
       setBusy('idle');
     }
@@ -2054,9 +2213,29 @@ function CheckoutView({
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-muted dark:text-[#9aa0a6]">{t.paymentMethod}</dt>
-              <dd className="font-semibold">{placed.paymentMethod}</dd>
+              <dd className="font-semibold">
+                {placed.paymentMethod === 'BKASH' ? t.payBkash : placed.paymentMethod === 'NAGAD' ? t.payNagad : t.payCOD}
+              </dd>
             </div>
           </dl>
+          {/* bKash/Nagad orders wait for payment verification (H-P2-8) —
+              the customer must know the order is not confirmed yet. */}
+          {placed.paymentStatus === 'PENDING_VERIFICATION' && (
+            <p className="mt-3 text-xs font-semibold leading-relaxed text-[#b45309] dark:text-[#fbbf24]">
+              {lang === 'bn'
+                ? 'bKash/Nagad পেমেন্ট যাচাই চলছে — নিশ্চিত হলে অর্ডারটি প্রসেস করা হবে।'
+                : 'Your bKash/Nagad payment is being verified — your order will be processed once confirmed.'}
+            </p>
+          )}
+          {/* The server reprices at confirmation (P2-19) — say so when its
+              total differs from the estimate shown at submit time. */}
+          {submittedTotal !== null && submittedTotal !== placed.totalAmount && (
+            <p className="mt-3 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">
+              {lang === 'bn'
+                ? `দাম আপডেট হয়েছে — অর্ডারের সময় মোট ছিল ${formatTaka(submittedTotal)}, সার্ভারের হিসাবে এখন ${formatTaka(placed.totalAmount)}।`
+                : `Price updated — the total was ${formatTaka(submittedTotal)} when you ordered; the server total is ${formatTaka(placed.totalAmount)}.`}
+            </p>
+          )}
           <p className="mt-4 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.trackOrderHint}</p>
         </div>
         {/* Track order lives on this shop now (#/track-order) — the
@@ -2094,6 +2273,16 @@ function CheckoutView({
       </section>
     );
   }
+
+  // Missing items, grouped by reason (P1-17 / H-P2-1): a network failure
+  // is NOT "not in admin", and a gone colour/size is not a missing
+  // product — each group gets its own honest message. Anything that is
+  // neither unreachable nor an option problem falls in the "gone" group.
+  const missingUnreachable = missing.filter((m) => m.reason === 'unreachable');
+  const missingOption = missing.filter((m) => m.reason === 'color-not-in-admin' || m.reason === 'size-not-in-admin');
+  const missingGone = missing.filter(
+    (m) => m.reason !== 'unreachable' && m.reason !== 'color-not-in-admin' && m.reason !== 'size-not-in-admin',
+  );
 
   const inputCls =
     'min-h-12 w-full rounded-lg border border-line bg-white px-4 text-sm outline-none focus:border-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:focus:border-[#0c96fe]';
@@ -2139,12 +2328,11 @@ function CheckoutView({
               </button>
             </div>
           </div>
-          {delivery === 'outside' && (
-            <div>
-              <label htmlFor="co-district" className="text-sm font-semibold">{t.districtLabel}</label>
-              <input id="co-district" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder={t.districtPh} className={`${inputCls} mt-2`} />
-            </div>
-          )}
+          {/* District — always shown and required, for BOTH zones (P2-14). */}
+          <div>
+            <label htmlFor="co-district" className="text-sm font-semibold">{t.districtLabel}</label>
+            <input id="co-district" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder={t.districtPh} className={`${inputCls} mt-2`} />
+          </div>
           <div>
             <p className="text-sm font-semibold">{t.paymentMethod}</p>
             <div className="mt-2 grid gap-2 sm:grid-cols-3">
@@ -2154,22 +2342,34 @@ function CheckoutView({
                   { key: 'BKASH', label: t.payBkash, sub: '' },
                   { key: 'NAGAD', label: t.payNagad, sub: '' },
                 ] as const
-              ).map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  onClick={() => setPayment(m.key)}
-                  className={`min-h-12 rounded-xl border px-3 py-2 text-left text-sm font-semibold ${
-                    payment === m.key
-                      ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20'
-                      : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
-                  }`}
-                >
-                  {m.label}
-                  {m.sub && <span className="mt-0.5 block text-xs font-normal text-muted dark:text-[#9aa0a6]">{m.sub}</span>}
-                </button>
-              ))}
+              )
+                .filter((m) => showPayment(m.key))
+                .map((m) => {
+                  // bKash/Nagad with no destination number set in Settings
+                  // cannot be ordered (P1-16) — the option stays disabled
+                  // until Jaber sets the real number.
+                  const noNumber = m.key !== 'COD' && !payNumberFor(m.key);
+                  return (
+                    <button
+                      key={m.key}
+                      type="button"
+                      disabled={noNumber}
+                      onClick={() => setPayment(m.key)}
+                      className={`min-h-12 rounded-xl border px-3 py-2 text-left text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                        payment === m.key
+                          ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20'
+                          : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                      }`}
+                    >
+                      {m.label}
+                      {m.sub && <span className="mt-0.5 block text-xs font-normal text-muted dark:text-[#9aa0a6]">{m.sub}</span>}
+                    </button>
+                  );
+                })}
             </div>
+            {((showPayment('BKASH') && !payNumberFor('BKASH')) || (showPayment('NAGAD') && !payNumberFor('NAGAD'))) && (
+              <p className="mt-2 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.paymentNumberNotSet}</p>
+            )}
             {payment !== 'COD' && (
               <div className="mt-3 rounded-xl border border-line bg-white p-4 dark:border-[#2e3237] dark:bg-[#1d1f24]">
                 {payNumber ? (
@@ -2199,11 +2399,43 @@ function CheckoutView({
             <textarea id="co-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t.orderNotesPh} rows={2} className={`${inputCls} mt-2 py-3`} />
           </div>
 
-          {missing.length > 0 && (
+          {missingUnreachable.length > 0 && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
+              <p className="font-semibold text-red-800 dark:text-red-300">
+                {lang === 'bn' ? 'সার্ভারের সাথে যোগাযোগ হচ্ছে না' : 'Could not reach the server'}
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-red-700 dark:text-red-200">
+                {missingUnreachable.map((m) => (
+                  <li key={m.slug}>{lang === 'bn' ? cart.find((c) => c.slug === m.slug)?.nameBn ?? m.name : m.name}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-sm text-red-700 dark:text-red-200">
+                {lang === 'bn'
+                  ? 'সার্ভারটি হয়তো জেগে উঠছে — কিছুক্ষণ পর আবার চেষ্টা করুন।'
+                  : 'The server may be waking up — please try again in a moment.'}
+              </p>
+            </div>
+          )}
+          {missingOption.length > 0 && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
+              <p className="font-semibold text-red-800 dark:text-red-300">
+                {lang === 'bn' ? 'এই অপশনটি আর পাওয়া যাচ্ছে না' : 'This option is no longer available'}
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-red-700 dark:text-red-200">
+                {missingOption.map((m) => (
+                  <li key={m.slug}>{lang === 'bn' ? cart.find((c) => c.slug === m.slug)?.nameBn ?? m.name : m.name}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-sm text-red-700 dark:text-red-200">
+                {lang === 'bn' ? 'অন্য রঙ বা সাইজ বেছে নিন।' : 'Please choose another colour or size.'}
+              </p>
+            </div>
+          )}
+          {missingGone.length > 0 && (
             <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
               <p className="font-semibold text-red-800 dark:text-red-300">{t.productNotInAdminTitle}</p>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-red-700 dark:text-red-200">
-                {missing.map((m) => (
+                {missingGone.map((m) => (
                   <li key={m.slug}>{lang === 'bn' ? cart.find((c) => c.slug === m.slug)?.nameBn ?? m.name : m.name}</li>
                 ))}
               </ul>
