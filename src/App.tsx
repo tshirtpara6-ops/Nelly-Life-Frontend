@@ -23,12 +23,13 @@ import { STRINGS, type Lang } from './i18n';
 import {
   CATEGORIES,
   formatTaka,
-  productBySlug,
   PRODUCTS,
+  visibleProducts,
   type Audience,
   type Product,
   type ProductColor,
 } from './data/products';
+import { DEMO_HERO_BANNER } from './data/demoProducts';
 import {
   deliveryFeeFor,
   GATEWAY_URL,
@@ -93,6 +94,17 @@ function go(path: string) {
   window.scrollTo({ top: 0 });
 }
 
+/* Anchor sections (#how, #contact) must NEVER change the hash route.
+   The shop uses hash routing (#/shop, #/product/…), so a plain
+   href="#how" flips the route back to Home and the giant home hero
+   mounts mid-scroll — that was the reported breakage ("a product
+   takes half the screen, layout goes messy"). Scroll in place instead;
+   the hash stays untouched, so nothing else re-renders or resizes. */
+function scrollToSection(e: React.MouseEvent<HTMLAnchorElement>, id: string) {
+  e.preventDefault();
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 export default function App() {
   const [lang, setLang] = useState<Lang>('bn');
   const [route, setRoute] = useState<Route>(parseHash);
@@ -142,7 +154,12 @@ export default function App() {
   const freeDelivery = subtotal > 0 && subtotal >= site.freeDeliveryMin;
   const total = subtotal + deliveryFee;
 
+  // DEMO BUTTON RULE (Jaber, 2026-11-29): demo fillers show the same
+  // cart/order buttons as real products, but pressing one does NOTHING —
+  // no cart change, no drawer, no checkout, no network call, no order.
+  // The guard sits at the TOP of both handlers, before any state change.
   function addToCart(p: Product, color: ProductColor, size: string, qty = 1) {
+    if (p.demo) return;
     const key = p.slug + '|' + color.name + '|' + size;
     setCart((prev) => {
       const found = prev.find((i) => i.slug + '|' + i.color + '|' + i.size === key);
@@ -172,6 +189,7 @@ export default function App() {
   }
 
   function buyNow(p: Product, color: ProductColor, size: string, qty = 1) {
+    if (p.demo) return;
     addToCart(p, color, size, qty);
     setCartOpen(false);
     go('checkout');
@@ -185,7 +203,11 @@ export default function App() {
     );
   }
 
-  const product = route.view === 'product' ? productBySlug(route.slug) : undefined;
+  // The merged list — real products + visible demo fillers — is what
+  // every view resolves against, so a hidden / switched-off demo can
+  // never be opened, added, or ordered from any route.
+  const visible = visibleProducts(site);
+  const product = route.view === 'product' ? visible.find((p) => p.slug === route.slug) : undefined;
   const announcement =
     site.announcementEnabled && (lang === 'bn' ? site.announcementTextBn : site.announcementTextEn);
 
@@ -212,8 +234,6 @@ export default function App() {
           <Home
             t={t}
             lang={lang}
-            onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])}
-            added={added}
             site={site}
           />
         )}
@@ -261,7 +281,7 @@ export default function App() {
         )}
         {route.view !== 'checkout' && (
           <>
-            <HowToOrder t={t} />
+            <HowToOrder t={t} lang={lang} />
             <ContactSection t={t} lang={lang} site={site} />
           </>
         )}
@@ -357,8 +377,8 @@ function Header({
         <nav className="ml-6 hidden items-center gap-6 text-sm font-medium lg:flex">
           <a href={GATEWAY_URL} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
           <a href="#/shop" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.shop}</a>
-          <a href="#how" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.howToOrder}</a>
-          <a href="#contact" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.contact}</a>
+          <a href="#how" onClick={(e) => scrollToSection(e, 'how')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.howToOrder}</a>
+          <a href="#contact" onClick={(e) => scrollToSection(e, 'contact')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.contact}</a>
         </nav>
         <div className="ml-auto flex items-center gap-2">
           <button
@@ -401,8 +421,8 @@ function Header({
           <div className="flex flex-col gap-1 text-base font-medium">
             <a href={GATEWAY_URL} onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.home}</a>
             <a href="#/shop" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.shop}</a>
-            <a href="#how" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.howToOrder}</a>
-            <a href="#contact" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.contact}</a>
+            <a href="#how" onClick={(e) => { setMobileNav(false); scrollToSection(e, 'how'); }} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.howToOrder}</a>
+            <a href="#contact" onClick={(e) => { setMobileNav(false); scrollToSection(e, 'contact'); }} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.contact}</a>
           </div>
         </nav>
       )}
@@ -417,14 +437,10 @@ function Header({
 function Home({
   t,
   lang,
-  onAdd,
-  added,
   site,
 }: {
   t: Record<string, string>;
   lang: Lang;
-  onAdd: (p: Product) => void;
-  added: string;
   site: SiteSettings;
 }) {
   const hero = PRODUCTS[0];
@@ -435,9 +451,13 @@ function Home({
           {/* Big image, full-bleed: one photo, no card, no text over it.
               The hero banner keeps object-cover (only product photos are
               object-contain — never cropped). */}
+          {/* Main hero image — Jaber's own heroImageUrl always wins;
+              otherwise the demo hero banner while demos are on; when
+              demos are off and no heroImageUrl is set, the fallback is
+              exactly as before: the first product's photo. */}
           <div className="bg-stone-dark dark:bg-[#26292e]">
             <img
-              src={site.heroImageUrl || hero.gallery[0]}
+              src={site.heroImageUrl || (site.showDemo ? DEMO_HERO_BANNER : hero.gallery[0])}
               alt={lang === 'bn' ? hero.nameBn : hero.name}
               width={1024}
               height={1024}
@@ -476,34 +496,9 @@ function Home({
         </div>
       </section>
 
-      <section id="featured" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-deep">{t.only5}</p>
-            <h2 className="font-display mt-2 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">{t.featured}</h2>
-            <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.featuredSub}</p>
-          </div>
-          <a href="#/shop" className="inline-flex min-h-11 items-center gap-1 font-semibold text-royal dark:text-[#0c96fe]">
-            {t.viewAll5} <ChevronRight size={18} />
-          </a>
-        </div>
-        {/* Hybrid plan: 3 featured products on the landing page; all 5 live in Shop. */}
-        <div className="mt-8 grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-3">
-          {PRODUCTS.slice(0, 3).map((p, i) => (
-            <ProductCard
-              key={p.id}
-              t={t}
-              lang={lang}
-              product={p}
-              onAdd={onAdd}
-              added={added === p.slug}
-              badge={i === 0 ? t.bestseller : undefined}
-              layout="home"
-              site={site}
-            />
-          ))}
-        </div>
-      </section>
+      {/* Home v2 sections (gateway layout): New Arrivals first, then
+          Featured, then one section per group. See HomeSections below. */}
+      <HomeSections t={t} lang={lang} site={site} />
 
       <section className="mx-auto max-w-6xl px-4 pb-4 sm:px-6">
         <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.categories}</h2>
@@ -520,27 +515,219 @@ function Home({
         </div>
       </section>
 
-      <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-        <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.whyTitle}</h2>
-        <div className="mt-6 grid gap-4 md:grid-cols-3">
-          <WhyCard title={t.why1} text={t.why1Text} />
-          <WhyCard title={t.why2} text={t.why2Text} />
-          <WhyCard title={t.why3} text={t.why3Text} />
+      {/* Why Neyli Life — editorial split, rebuilt 2026-11-29 (Jaber):
+          the 3-box card system is gone. Left: one real product photo
+          (the linen shirt — object-contain, never cropped, links to
+          its product page). Right: the same three points as a quiet
+          numbered editorial list, hairline rules between them, no
+          boxes, no clutter. Same texts, Bengali first, both modes. */}
+      <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 md:py-12">
+        <div className="grid items-start gap-8 md:grid-cols-[42%_58%] md:gap-10">
+          <a
+            href="#/product/breathable-linen-casual-shirt"
+            className="block overflow-hidden rounded-2xl border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]"
+            aria-label={lang === 'bn' ? PRODUCTS[1].nameBn : PRODUCTS[1].name}
+          >
+            <img
+              src={PRODUCTS[1].gallery[0]}
+              alt={lang === 'bn' ? PRODUCTS[1].nameBn : PRODUCTS[1].name}
+              loading="lazy"
+              decoding="async"
+              className="aspect-square w-full object-contain"
+            />
+          </a>
+          <div>
+            <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.whyTitle}</h2>
+            <ol className="mt-6 divide-y divide-line dark:divide-[#2e3237]">
+              {[
+                { n: lang === 'bn' ? '০১' : '01', title: t.why1, text: t.why1Text },
+                { n: lang === 'bn' ? '০২' : '02', title: t.why2, text: t.why2Text },
+                { n: lang === 'bn' ? '০৩' : '03', title: t.why3, text: t.why3Text },
+              ].map((p) => (
+                <li key={p.n} className="flex gap-5 py-5 first:pt-1 last:pb-0">
+                  <span className="font-display text-2xl font-semibold text-accent-deep dark:text-accent-light">
+                    {p.n}
+                  </span>
+                  <div>
+                    <h3 className="text-lg font-bold text-pine dark:text-[#f0f2ed]">{p.title}</h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-muted dark:text-[#9aa0a6]">{p.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
         </div>
       </section>
     </>
   );
 }
 
-function WhyCard({ title, text }: { title: string; text: string }) {
+/* ---------------- Home v2 sections (gateway layout) ----------------
+   Order: New Arrivals FIRST, Featured second, then one section per
+   group (Topwear, Bottomwear, Traditional). Sections are determined by
+   REAL products only — a group section exists only if it has real
+   products — then FILLED with demos (real first in original order,
+   then demos in catalogue order) so the page looks full.
+   - New Arrivals: up to 10 small square thumbs (2 real new + 8 demo
+     new), NO hero, 2 rows of 5.
+   - Featured / groups: hero + up to 6 small thumbs. The hero is the
+     section's first REAL product with the featured flag, else its first
+     REAL product — NEVER a demo — and it never also appears in the
+     thumbs. Featured's real products (tee, linen shirt, polo) carry the
+     featured flag, same as the gateway; its hero is the real tee and
+     its thumbs are the other 2 real featured + the 4 demo featured.
+   - Small thumbs: compact square, price pill only (like the gateway),
+     linking to the product page. Tight section gaps.
+   - Every section ends with its "আরো দেখুন" (View More) button
+     linking to #/shop. Product photos stay object-contain (no-crop). */
+
+interface HomeSection {
+  key: string;
+  eyebrow: string;
+  title: string;
+  products: Product[];
+  /** false for New Arrivals: no big hero — just the thumbs. */
+  hero: boolean;
+  /** The section's hero product (a REAL product, never a demo). */
+  heroProduct?: Product;
+}
+
+function HomeSections({
+  t,
+  lang,
+  site,
+}: {
+  t: Record<string, string>;
+  lang: Lang;
+  site: SiteSettings;
+}) {
+  const all = visibleProducts(site);
+  const demos = all.filter((p) => p.demo);
+  const real = PRODUCTS;
+  const sections: HomeSection[] = [];
+
+  // 1) New Arrivals — real new first, then demo new (2 + 8 = 10).
+  const newList = [...real.filter((p) => p.isNew), ...demos.filter((p) => p.isNew)];
+  if (newList.length > 0) {
+    sections.push({ key: 'new', eyebrow: 'NEW', title: t.newArrivals, products: newList, hero: false });
+  }
+
+  // 2) Featured — real featured first (none today), then demo featured.
+  const featuredList = [...real.filter((p) => p.featured), ...demos.filter((p) => p.featured)];
+  if (featuredList.length > 0) {
+    sections.push({
+      key: 'featured',
+      eyebrow: 'FEATURED',
+      title: t.featured,
+      products: featuredList,
+      hero: true,
+      heroProduct: real.find((p) => p.featured) ?? real[0],
+    });
+  }
+
+  // 3) One section per group, in fixed order — only groups with real
+  // products get a section; demos fill after the real ones.
+  for (const g of ['topwear', 'bottomwear', 'traditional'] as const) {
+    const realGroup = real.filter((p) => p.group === g);
+    if (realGroup.length === 0) continue;
+    sections.push({
+      key: `group-${g}`,
+      eyebrow: g.toUpperCase(),
+      title: t[g],
+      products: [...realGroup, ...demos.filter((p) => p.group === g)],
+      hero: true,
+      heroProduct: realGroup.find((p) => p.featured) ?? realGroup[0],
+    });
+  }
+
   return (
-    <div className="rounded-2xl border border-line bg-white p-6 dark:border-[#2e3237] dark:bg-[#1d1f24]">
-      <span className="inline-grid h-10 w-10 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
-        <Check size={20} />
+    <>
+      {sections.map((section) => (
+        <HomeSectionBlock key={section.key} section={section} t={t} lang={lang} />
+      ))}
+    </>
+  );
+}
+
+function HomeSectionBlock({
+  section,
+  t,
+  lang,
+}: {
+  section: HomeSection;
+  t: Record<string, string>;
+  lang: Lang;
+}) {
+  const hero = section.hero ? section.heroProduct : undefined;
+  const thumbs = hero
+    ? section.products.filter((p) => p.slug !== hero.slug).slice(0, 6)
+    : section.products.slice(0, 10);
+  return (
+    <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6 md:py-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-deep">{section.eyebrow}</p>
+          <h2 className="font-display mt-2 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">
+            <a href="#/shop" className="transition-colors hover:text-royal dark:hover:text-[#0c96fe]">
+              {section.title}
+            </a>
+          </h2>
+        </div>
+      </div>
+      {/* 5-column grid (gateway geometry): the big hero takes 2 cols ×
+          2 rows (= 4 small thumbs); beside it, 3 columns of square
+          thumbs. New Arrivals has no hero — just the thumbs. */}
+      <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        {hero && (
+          <a
+            href={`#/product/${hero.slug}`}
+            className="relative col-span-2 block overflow-hidden rounded-md border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24] lg:row-span-2"
+          >
+            <img
+              src={hero.image}
+              alt={lang === 'bn' ? hero.nameBn : hero.name}
+              loading="lazy"
+              decoding="async"
+              className="aspect-square w-full object-contain"
+            />
+          </a>
+        )}
+        {thumbs.map((p) => (
+          <HomeThumb key={p.id} product={p} lang={lang} />
+        ))}
+      </div>
+      <div className="mt-4 flex justify-end">
+        <a
+          href="#/shop"
+          className="inline-flex min-h-11 items-center gap-1 rounded-md border border-line bg-white px-4 text-sm font-semibold shadow-sm transition-colors hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
+        >
+          {t.viewMore} <ChevronRight size={15} />
+        </a>
+      </div>
+    </section>
+  );
+}
+
+/** Small square thumb (gateway style): the whole card is a link, NO name
+    and NO badges on the card — only the price pill. The photo is never
+    cropped (object-contain); the name lives on the product page. */
+function HomeThumb({ product, lang }: { product: Product; lang: Lang }) {
+  return (
+    <a
+      href={`#/product/${product.slug}`}
+      className="relative block overflow-hidden rounded-md border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]"
+    >
+      <img
+        src={product.image}
+        alt={lang === 'bn' ? product.nameBn : product.name}
+        loading="lazy"
+        decoding="async"
+        className="aspect-square w-full object-contain"
+      />
+      <span className="taka absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink px-2.5 py-1 text-xs font-bold text-white dark:bg-[#f0f2ed] dark:text-[#161a1d]">
+        {formatTaka(product.price)}
       </span>
-      <h3 className="mt-4 text-lg font-bold text-pine dark:text-[#f0f2ed]">{title}</h3>
-      <p className="mt-2 text-sm leading-relaxed text-muted dark:text-[#9aa0a6]">{text}</p>
-    </div>
+    </a>
   );
 }
 
@@ -749,9 +936,14 @@ function Shop({
     aud === 'men' ? 'audMen' : aud === 'women' ? 'audWomen' : aud === 'teens' ? 'audTeens' : aud === 'kids' ? 'audKids' : '';
   const activeLabel = cat !== 'all' ? cat : audLabelKey ? t[audLabelKey] : null;
 
+  // Demo fillers are displayed products: they appear in the grid and
+  // in the category counts below. Their card buttons stay inert via
+  // the demo guard in addToCart (App).
+  const all = visibleProducts(site);
+
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return PRODUCTS.filter((p) => {
+    return all.filter((p) => {
       if (cat !== 'all' && p.category !== cat) return false;
       if (!matchesAudience(p, aud)) return false;
       if (offer === 'new' && !p.isNew) return false;
@@ -759,7 +951,7 @@ function Shop({
       if (q && !(p.name.toLowerCase().includes(q) || p.nameBn.includes(query.trim()) || p.category.toLowerCase().includes(q))) return false;
       return true;
     });
-  }, [cat, aud, query, offer, site.freeDeliveryMin]);
+  }, [all, cat, aud, query, offer, site.freeDeliveryMin]);
 
   const hasFilter = cat !== 'all' || aud !== '' || offer !== 'all' || query.trim() !== '';
   const clearAll = () => {
@@ -827,11 +1019,11 @@ function Shop({
                 className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${cat === 'all' ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
               >
                 <span>{t.allProducts}</span>
-                <span className="text-xs text-muted dark:text-[#9aa0a6]">{PRODUCTS.length}</span>
+                <span className="text-xs text-muted dark:text-[#9aa0a6]">{all.length}</span>
               </button>
             </li>
             {CATEGORIES.map((c) => {
-              const n = PRODUCTS.filter((p) => p.category === c).length;
+              const n = all.filter((p) => p.category === c).length;
               return (
                 <li key={c}>
                   <button
@@ -885,10 +1077,10 @@ function Shop({
               onClick={() => setCat('all')}
               className={`min-h-9 rounded-full px-3.5 text-xs font-semibold ${cat === 'all' ? 'bg-pine text-white dark:bg-[#f0f2ed] dark:text-[#161a1d]' : 'border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
             >
-              {t.allProducts} · {PRODUCTS.length}
+              {t.allProducts} · {all.length}
             </button>
             {CATEGORIES.map((c) => {
-              const n = PRODUCTS.filter((p) => p.category === c).length;
+              const n = all.filter((p) => p.category === c).length;
               return (
                 <button
                   key={c}
@@ -1086,8 +1278,13 @@ function ProductDetail({
             <button
               onClick={() => {
                 onAdd(product, color, size, qty);
-                setAdded(true);
-                setTimeout(() => setAdded(false), 1600);
+                // Demo guard (visual echo of addToCart): a demo press
+                // does NOTHING — not even the "Added" flip. Real
+                // products show it exactly as before.
+                if (!product.demo) {
+                  setAdded(true);
+                  setTimeout(() => setAdded(false), 1600);
+                }
               }}
               className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-accent px-6 font-semibold text-white hover:bg-accent-deep"
             >
@@ -1114,7 +1311,9 @@ function ProductDetail({
       <div className="mt-12">
         <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.featured}</h2>
         <div className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {PRODUCTS.filter((p) => p.id !== product.id)
+          {/* Related products — from the merged visible list, so demo
+              fillers appear here too (their card buttons stay inert). */}
+          {visibleProducts(site).filter((p) => p.id !== product.id)
             .slice(0, 4)
             .map((p) => (
               <ProductCard
@@ -1134,27 +1333,43 @@ function ProductDetail({
   );
 }
 
-/* ---------------- How to order / Contact ---------------- */
+/* ---------------- How to order / Contact ----------------
+   Rebuilt 2026-11-29 (Jaber): the old 3-box grid is gone. Four
+   numbered steps in one quiet row — orange number, one title, one
+   short line each — on the deep-navy block, so it reads the same in
+   light and dark mode. No card boxes, no clutter. The section is
+   reached by scrollIntoView (see scrollToSection above), never by a
+   hash change, so tapping the nav item cannot re-mount the page. */
 
-function HowToOrder({ t }: { t: Record<string, string> }) {
+function HowToOrder({ t, lang }: { t: Record<string, string>; lang: Lang }) {
+  const nums = lang === 'bn' ? ['১', '২', '৩', '৪'] : ['1', '2', '3', '4'];
   const steps = [
-    { n: '১', en: '1', title: t.step1, text: t.step1Text },
-    { n: '২', en: '2', title: t.step2, text: t.step2Text },
-    { n: '৩', en: '3', title: t.step3, text: t.step3Text },
+    { n: nums[0], title: t.step1, text: t.step1Text },
+    { n: nums[1], title: t.step2, text: t.step2Text },
+    { n: nums[2], title: t.step3, text: t.step3Text },
+    { n: nums[3], title: t.step4, text: t.step4Text },
   ];
   return (
-    <section id="how" className="bg-pine py-12 text-white md:py-16">
+    <section id="how" className="scroll-mt-20 bg-pine py-10 text-white md:py-12">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <h2 className="font-display text-3xl font-semibold">{t.howTitle}</h2>
-        <div className="mt-8 grid gap-4 md:grid-cols-3">
+        <ol className="mt-8 grid gap-7 md:grid-cols-4 md:gap-5">
           {steps.map((s) => (
-            <div key={s.en} className="rounded-2xl border border-white/15 bg-white/5 p-6">
-              <span className="font-display text-4xl text-accent-light">{s.n}</span>
-              <h3 className="mt-3 text-lg font-bold">{s.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-white/75">{s.text}</p>
-            </div>
+            <li key={s.n} className="border-t border-white/15 pt-5">
+              <span className="grid h-11 w-11 place-items-center rounded-full bg-accent font-display text-xl font-bold text-white">
+                {s.n}
+              </span>
+              <h3 className="mt-4 text-base font-bold">{s.title}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-white/75">{s.text}</p>
+            </li>
           ))}
-        </div>
+        </ol>
+        <a
+          href="#/shop"
+          className="mt-9 inline-flex min-h-12 items-center rounded-full bg-accent px-7 text-sm font-bold text-white transition-colors hover:bg-accent-deep"
+        >
+          {t.shopNow}
+        </a>
       </div>
     </section>
   );
@@ -1162,7 +1377,7 @@ function HowToOrder({ t }: { t: Record<string, string> }) {
 
 function ContactSection({ t, lang, site }: { t: Record<string, string>; lang: Lang; site: SiteSettings }) {
   return (
-    <section id="contact" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
+    <section id="contact" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-12 sm:px-6 md:py-16">
       <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.contactTitle}</h2>
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <a href={`tel:${site.contactPhone.replace(/\s+/g, '')}`} className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
