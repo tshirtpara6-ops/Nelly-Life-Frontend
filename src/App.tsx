@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
+  Banknote,
   Check,
+  ChevronLeft,
   ChevronRight,
   Facebook,
   Instagram,
@@ -11,6 +13,7 @@ import {
   Moon,
   Phone,
   Plus,
+  RotateCcw,
   Search,
   ShoppingBag,
   Sun,
@@ -1245,6 +1248,27 @@ function Shop({
 
 /* ---------------- Product detail ---------------- */
 
+/* ---------------- Product detail ----------------
+   Redesigned 2026-11-29 (Jaber: "make it world-famous"): studied the
+   product pages of Nike, Apple, Zara, FabriLife, Amazon and top Shopify
+   stores, then distilled one minimalist Nelly Life page.
+   - Nike: photography speaks, pill CTAs, contextual labels, sticky
+     Add-to-Bag on mobile, sale = crossed-out price + % badge.
+   - Apple: step-by-step configuration in one flow, live price/total as
+     selections change, sticky buy bar with name + price + Buy pill.
+   - Zara: big high-res images dominate, minimal copy, related items
+     below the fold.
+   - FabriLife: price + strikethrough + % Off in one line, "Free
+     Shipping on this product", size buttons showing the current pick,
+     Easy Returns trust block, fabric + details below.
+   - Amazon: buy box (title, price, variations), delivery and returns
+     next to the button, total cost near the buy section.
+   - Shopify top stores / Baymard 2026: sticky buy bar on mobile,
+     trust badges near the CTA, variant buttons (never dropdowns),
+     44px+ CTAs, first image never lazy-loaded.
+   Logic untouched: prices, stock/resolve, checkout calls, demo guard,
+   and both buttons behave exactly as before. */
+
 function ProductDetail({
   t,
   lang,
@@ -1267,6 +1291,11 @@ function ProductDetail({
   const [qty, setQtyState] = useState(1);
   const [img, setImg] = useState(product.image);
   const [added, setAdded] = useState(false);
+  // Sticky mobile buy bar (Nike/Shopify pattern): appears once the inline
+  // buy buttons have scrolled out of view. Presentation only — it calls
+  // the same onBuyNow with the same selected variant.
+  const ctaRef = useRef<HTMLDivElement | null>(null);
+  const [showStickyBar, setShowStickyBar] = useState(false);
 
   useEffect(() => {
     setColor(product.colors[0]);
@@ -1275,64 +1304,132 @@ function ProductDetail({
     setQtyState(1);
   }, [product]);
 
+  useEffect(() => {
+    const onScroll = () => {
+      const el = ctaRef.current;
+      const show = !!el && el.getBoundingClientRect().bottom < 0;
+      setShowStickyBar((prev) => (prev === show ? prev : show));
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
   // NO WhatsApp ordering anywhere — ordering is website-only, via the
   // own checkout. The old green waSingle button is gone.
   const disc = discountOf(product);
+  const gallery = product.gallery.length > 0 ? product.gallery : [product.image];
+  const gi = Math.max(0, gallery.indexOf(img));
+  const freeShip = product.price >= site.freeDeliveryMin;
+  const total = product.price * qty;
+
+  const showPrev = () => setImg(gallery[(gi - 1 + gallery.length) % gallery.length]);
+  const showNext = () => setImg(gallery[(gi + 1) % gallery.length]);
 
   return (
-    <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 md:py-12">
-      <button onClick={() => go('shop')} className="inline-flex min-h-11 items-center gap-1 font-semibold text-pine dark:text-[#f0f2ed]">
-        ← {t.backToShop}
+    <section className="mx-auto max-w-6xl px-4 pb-24 pt-5 sm:px-6 md:py-10">
+      <button onClick={() => go('shop')} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-muted transition-colors hover:text-pine dark:text-[#9aa0a6] dark:hover:text-[#f0f2ed]">
+        <ChevronLeft size={16} /> {t.backToShop}
       </button>
-      <div className="mt-4 grid gap-8 md:grid-cols-2">
-        <div>
-          <div className="overflow-hidden rounded-2xl bg-stone dark:bg-[#26292e]">
+      <div className="mt-4 grid gap-6 md:grid-cols-2 md:gap-10 lg:gap-14">
+        {/* Gallery — sticky on desktop while the buy box scrolls (Apple).
+            Square photos, never cropped (object-contain). */}
+        <div className="md:sticky md:top-24 md:self-start">
+          <div className="relative overflow-hidden rounded-3xl border border-line bg-stone dark:border-[#2e3237] dark:bg-[#26292e]">
             <img src={img} alt={product.name} className="aspect-square w-full object-contain" />
+            {disc && (
+              <span className="absolute left-3 top-3 z-10 rounded-full bg-[#e11d48] px-2.5 py-1 text-xs font-bold text-white">
+                -{disc.pct}%
+              </span>
+            )}
+            {product.isNew && (
+              <span className="absolute right-3 top-3 z-10 rounded-full bg-pine px-2.5 py-1 text-xs font-bold text-white dark:bg-[#0c63e5]">
+                {t.newTag}
+              </span>
+            )}
+            {gallery.length > 1 && (
+              <>
+                <button
+                  onClick={showPrev}
+                  aria-label={lang === 'bn' ? 'আগের ছবি' : 'Previous photo'}
+                  className="absolute left-3 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-pine shadow-sm backdrop-blur transition hover:bg-white dark:bg-[#1d1f24]/90 dark:text-[#f0f2ed]"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <button
+                  onClick={showNext}
+                  aria-label={lang === 'bn' ? 'পরের ছবি' : 'Next photo'}
+                  className="absolute right-3 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-pine shadow-sm backdrop-blur transition hover:bg-white dark:bg-[#1d1f24]/90 dark:text-[#f0f2ed]"
+                >
+                  <ChevronRight size={18} />
+                </button>
+                <span className="absolute bottom-3 right-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-bold text-white">
+                  {gi + 1} / {gallery.length}
+                </span>
+              </>
+            )}
           </div>
-          <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-            {product.gallery.map((g, i) => (
-              <button
-                key={i}
-                onClick={() => setImg(g)}
-                className={`h-20 w-20 shrink-0 overflow-hidden rounded-lg border-2 bg-stone dark:bg-[#26292e] ${img === g ? 'border-royal' : 'border-line dark:border-[#2e3237]'}`}
-              >
-                <img src={g} alt="" className="h-full w-full object-contain" />
-              </button>
-            ))}
-          </div>
+          {gallery.length > 1 && (
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+              {gallery.map((g, i) => (
+                <button
+                  key={i}
+                  onClick={() => setImg(g)}
+                  aria-label={lang === 'bn' ? `ছবি ${i + 1}` : `Photo ${i + 1}`}
+                  className={`h-[72px] w-[72px] shrink-0 overflow-hidden rounded-xl border-2 bg-stone transition dark:bg-[#26292e] ${img === g ? 'border-royal' : 'border-line hover:border-royal/60 dark:border-[#2e3237]'}`}
+                >
+                  <img src={g} alt="" className="h-full w-full object-contain" />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
+
+        {/* Buy box — Apple step-by-step order: title, price, options,
+            quantity + live total, buttons, trust. */}
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-royal dark:text-[#0c96fe]">{product.category}</p>
-          <h1 className="font-display mt-2 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">
+          <h1 className="font-display mt-2 text-3xl font-semibold leading-tight text-pine dark:text-[#f0f2ed] md:text-4xl">
             {lang === 'bn' ? product.nameBn : product.name}
           </h1>
-          <p className="taka mt-3 text-2xl font-bold text-accent-deep">
-            {formatTaka(product.price)}
+          {/* Price — FabriLife line: price + strikethrough + % pill. */}
+          <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2">
+            <span className="taka text-[1.75rem] font-bold leading-none text-accent-deep md:text-3xl">
+              {formatTaka(product.price)}
+            </span>
             {disc && (
               <>
-                {' '}
-                <span className="text-base font-medium text-muted line-through dark:text-[#9aa0a6]">
+                <span className="taka text-base font-medium text-muted line-through dark:text-[#9aa0a6]">
                   {formatTaka(product.compareAt!)}
-                </span>{' '}
-                <span className="text-base font-semibold text-[#e11d48]">-{disc.pct}%</span>
+                </span>
+                <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-white">
+                  -{disc.pct}%
+                </span>
               </>
+            )}
+            {freeShip && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#059669] px-2 py-0.5 text-xs font-bold text-white">
+                <Truck size={11} /> {t.freeDeliveryTag}
+              </span>
             )}
           </p>
           {disc && (
-            <span className="mt-2 inline-block rounded bg-[#dcfce7] px-2 py-0.5 text-xs font-bold text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
+            <span className="mt-2 inline-block rounded-full bg-[#dcfce7] px-2.5 py-0.5 text-xs font-bold text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
               {t.saveTag} {formatTaka(disc.save)}
             </span>
           )}
-          <p className="mt-4 leading-relaxed text-ink-soft dark:text-[#c9cdc4]">
-            {lang === 'bn' ? product.detailBn : product.detail}
-          </p>
-          <p className="mt-3 text-sm">
-            <span className="font-semibold">{t.fabric}: </span>
-            {lang === 'bn' ? product.fabricBn : product.fabric}
-          </p>
 
-          <div className="mt-6">
-            <p className="text-sm font-semibold">{t.color}</p>
+          <div className="mt-6 border-t border-line pt-6 dark:border-[#2e3237]">
+            <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">
+              {t.color}{' '}
+              <span className="font-normal text-muted dark:text-[#9aa0a6]">
+                — {lang === 'bn' ? color.nameBn : color.name}
+              </span>
+            </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {product.colors.map((c) => (
                 <button
@@ -1341,10 +1438,10 @@ function ProductDetail({
                     setColor(c);
                     setImg(c.image);
                   }}
-                  className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${
+                  className={`min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors ${
                     color.name === c.name
-                      ? 'border-royal bg-royal-soft text-pine dark:border-[#0c96fe] dark:bg-[#0c63e5]/20 dark:text-[#f0f2ed]'
-                      : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                      ? 'border-royal bg-royal text-white dark:border-[#0c96fe] dark:bg-[#0c63e5]'
+                      : 'border-line bg-white text-pine hover:border-royal/60 dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] dark:hover:border-[#0c96fe]/60'
                   }`}
                 >
                   {lang === 'bn' ? c.nameBn : c.name}
@@ -1354,16 +1451,19 @@ function ProductDetail({
           </div>
 
           <div className="mt-5">
-            <p className="text-sm font-semibold">{t.size}</p>
+            <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">
+              {t.size}{' '}
+              <span className="font-normal text-muted dark:text-[#9aa0a6]">— {size}</span>
+            </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {product.sizes.map((s) => (
                 <button
                   key={s}
                   onClick={() => setSize(s)}
-                  className={`min-h-11 min-w-12 rounded-full border px-4 text-sm font-semibold ${
+                  className={`min-h-11 min-w-12 rounded-full border px-4 text-sm font-semibold transition-colors ${
                     size === s
-                      ? 'border-royal bg-royal-soft text-pine dark:border-[#0c96fe] dark:bg-[#0c63e5]/20 dark:text-[#f0f2ed]'
-                      : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                      ? 'border-royal bg-royal text-white dark:border-[#0c96fe] dark:bg-[#0c63e5]'
+                      : 'border-line bg-white text-pine hover:border-royal/60 dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] dark:hover:border-[#0c96fe]/60'
                   }`}
                 >
                   {s}
@@ -1372,28 +1472,40 @@ function ProductDetail({
             </div>
           </div>
 
-          <div className="mt-5 flex items-center gap-3">
-            <span className="text-sm font-semibold">{t.quantity}</span>
-            <div className="flex items-center rounded-full border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
-              <button
-                onClick={() => setQtyState(Math.max(1, qty - 1))}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center"
-                aria-label="Decrease"
-              >
-                <Minus size={16} />
-              </button>
-              <span className="w-8 text-center font-bold">{qty}</span>
-              <button
-                onClick={() => setQtyState(Math.min(MAX_QTY_PER_LINE, qty + 1))}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center"
-                aria-label="Increase"
-              >
-                <Plus size={16} />
-              </button>
+          <div className="mt-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">{t.quantity}</span>
+              <div className="flex items-center rounded-full border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
+                <button
+                  onClick={() => setQtyState(Math.max(1, qty - 1))}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center text-pine dark:text-[#f0f2ed]"
+                  aria-label="Decrease"
+                >
+                  <Minus size={16} />
+                </button>
+                <span className="taka w-8 text-center font-bold text-pine dark:text-[#f0f2ed]">{qty}</span>
+                <button
+                  onClick={() => setQtyState(Math.min(MAX_QTY_PER_LINE, qty + 1))}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center text-pine dark:text-[#f0f2ed]"
+                  aria-label="Increase"
+                >
+                  <Plus size={16} />
+                </button>
+              </div>
             </div>
+            {/* Live total — Apple: price updates as selections change. */}
+            <p className="text-sm text-muted dark:text-[#9aa0a6]">
+              {t.total}: <span className="taka text-base font-bold text-pine dark:text-[#f0f2ed]">{formatTaka(total)}</span>
+            </p>
           </div>
 
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+          <div ref={ctaRef} className="mt-6 flex flex-col gap-3">
+            <button
+              onClick={() => onBuyNow(product, color, size, qty)}
+              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-accent px-6 text-base font-bold text-white transition-colors hover:bg-accent-deep"
+            >
+              {t.buyNow}
+            </button>
             <button
               onClick={() => {
                 onAdd(product, color, size, qty);
@@ -1405,16 +1517,10 @@ function ProductDetail({
                   setTimeout(() => setAdded(false), 1600);
                 }
               }}
-              className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-accent px-6 font-semibold text-white hover:bg-accent-deep"
+              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border-2 border-royal bg-white px-6 text-base font-bold text-royal transition-colors hover:bg-royal-soft dark:border-[#0c96fe] dark:bg-transparent dark:text-[#0c96fe] dark:hover:bg-[#0c63e5]/20"
             >
               {added ? <Check size={18} /> : <ShoppingBag size={18} />}
               {added ? (lang === 'bn' ? 'কার্টে যোগ হয়েছে' : 'Added to cart') : t.addToCart}
-            </button>
-            <button
-              onClick={() => onBuyNow(product, color, size, qty)}
-              className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-royal px-6 font-semibold text-white hover:bg-royal-deep"
-            >
-              {t.buyNow}
             </button>
           </div>
           {demoNote === product.slug && (
@@ -1422,18 +1528,53 @@ function ProductDetail({
               {lang === 'bn' ? 'এই পণ্যটি এখনো পাওয়া যাচ্ছে না' : 'Not available yet'}
             </p>
           )}
-          <p className="mt-4 text-sm text-muted dark:text-[#9aa0a6]">
-            {t.delivery}: {lang === 'bn'
-              ? `ঢাকার ভেতরে ${formatTaka(site.deliveryChargeInside)}, বাইরে ${formatTaka(site.deliveryChargeOutside)}`
-              : `${formatTaka(site.deliveryChargeInside)} inside Dhaka, ${formatTaka(site.deliveryChargeOutside)} outside`}
-            {' · '}
-            {formatTaka(site.freeDeliveryMin)}+ {t.freeDeliveryTag} · {t.cod}
-          </p>
+
+          {/* Trust — Amazon/Baymard: delivery cost and returns sit next
+              to the button. Only real facts: charges from Settings, COD,
+              and the returns policy link. */}
+          <div className="mt-5 overflow-hidden rounded-2xl border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
+            <div className="flex items-center gap-3 px-4 py-3">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
+                <Truck size={16} />
+              </span>
+              <p className="text-sm text-ink-soft dark:text-[#c9cdc4]">
+                {t.delivery}: {lang === 'bn'
+                  ? `ঢাকার ভেতরে ${formatTaka(site.deliveryChargeInside)}, বাইরে ${formatTaka(site.deliveryChargeOutside)}`
+                  : `${formatTaka(site.deliveryChargeInside)} inside Dhaka, ${formatTaka(site.deliveryChargeOutside)} outside`}
+                {site.freeDeliveryMin > 0 ? ` · ${formatTaka(site.freeDeliveryMin)}+ ${t.freeDeliveryTag}` : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 border-t border-line px-4 py-3 dark:border-[#2e3237]">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
+                <Banknote size={16} />
+              </span>
+              <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">{t.cod}</p>
+            </div>
+            <a href="#/policy/returns" className="flex items-center gap-3 border-t border-line px-4 py-3 transition-colors hover:bg-stone dark:border-[#2e3237] dark:hover:bg-[#26292e]">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
+                <RotateCcw size={16} />
+              </span>
+              <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">{t.policy_returnsTitle}</p>
+              <ChevronRight size={16} className="ml-auto shrink-0 text-muted dark:text-[#9aa0a6]" />
+            </a>
+          </div>
         </div>
       </div>
 
-      <div className="mt-12">
-        <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.featured}</h2>
+      {/* Details — FabriLife spec block below the buy box. */}
+      <div className="mt-10 border-t border-line pt-8 dark:border-[#2e3237] md:mt-14">
+        <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.productDetails}</h2>
+        <p className="mt-3 max-w-3xl leading-relaxed text-ink-soft dark:text-[#c9cdc4]">
+          {lang === 'bn' ? product.detailBn : product.detail}
+        </p>
+        <p className="mt-5 max-w-3xl border-t border-line pt-4 text-sm text-ink-soft dark:border-[#2e3237] dark:text-[#c9cdc4]">
+          <span className="font-semibold text-pine dark:text-[#f0f2ed]">{t.fabric}: </span>
+          {lang === 'bn' ? product.fabricBn : product.fabric}
+        </p>
+      </div>
+
+      <div className="mt-10 md:mt-14">
+        <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.youMayLike}</h2>
         <div className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
           {/* Related products — from the merged visible list, so demo
               fillers appear here too (their card buttons stay inert). */}
@@ -1454,6 +1595,32 @@ function ProductDetail({
             ))}
         </div>
       </div>
+
+      {/* Sticky mobile buy bar — Nike/Shopify: thumbnail + variant +
+          price + Buy Now, only after the inline buttons scroll away.
+          Real products only; demos keep their inert behaviour. */}
+      {!product.demo && showStickyBar && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white/95 backdrop-blur dark:border-[#2e3237] dark:bg-[#1d1f24]/95 md:hidden">
+          <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5">
+            <img src={img} alt="" className="h-11 w-11 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-pine dark:text-[#f0f2ed]">
+                {lang === 'bn' ? product.nameBn : product.name}
+              </p>
+              <p className="truncate text-xs text-muted dark:text-[#9aa0a6]">
+                {lang === 'bn' ? color.nameBn : color.name} · {size} ·{' '}
+                <span className="taka font-bold text-accent-deep">{formatTaka(product.price)}</span>
+              </p>
+            </div>
+            <button
+              onClick={() => onBuyNow(product, color, size, qty)}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-accent px-5 text-sm font-bold text-white transition-colors hover:bg-accent-deep"
+            >
+              {t.buyNow}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
