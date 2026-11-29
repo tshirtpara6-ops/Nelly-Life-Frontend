@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Class-based dark mode (Tailwind v4): the theme toggle adds/removes the
+   `dark` class on <html>. Light is the default face — dark only when the
+   visitor chose it (stored in localStorage, applied before first paint
+   by the inline script in index.html). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* "Neyli Taka" — the original site's @font-face for the ৳ glyph
    (Noto Serif Bengali woff2, U+09F3), so taka prices render in the
    original serif style. */
@@ -24,7 +30,12 @@
    - Warm orange #F97316 / deep #EA580C: ONLY Order Now, Add to Cart,
      price highlights and small badges — pops on both light and dark.
    - Light orange #FDBA74: accent text on dark navy only.
-   No teal, no gold, no neon gradients anywhere. */
+   No teal, no gold, no neon gradients anywhere.
+   DARK MODE (same palette, original admin dark tokens #10110f/#171916
+   as the model): page #161a1d (ink), surfaces #1d1f24 (light black),
+   soft surfaces #26292e, ink #f0f2ed, ink-soft #c9cdc4, muted #9aa0a6,
+   hairline #2e3237. Link blue brightens to #0C96FE on dark so it
+   stays readable; orange #F97316 pops on both modes. */
 @theme {
   --font-display: "Cormorant Garamond", "Noto Serif Bengali", Georgia, serif;
   --font-sans: "Manrope", "Noto Serif Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -53,6 +64,13 @@
     color: #161a1d;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+  }
+  /* Dark canvas — same ink as the light text, so the page never flashes
+     white when the stored theme is dark. */
+  html.dark {
+    background-color: #161a1d;
+    color: #f0f2ed;
+    color-scheme: dark;
   }
   body {
     overflow-x: hidden;

@@ -19,6 +19,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     only5: 'মাত্র ৫টি সিগনেচার পণ্য',
     viewAll5: 'সব ৫টি পণ্য দেখুন',
     mainSite: 'মূল সাইটে শপ করুন',
+    themeDark: 'ডার্ক মোড',
+    themeLight: 'লাইট মোড',
   },
   en: {
     home: 'Home',
@@ -34,5 +36,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     only5: 'Only 5 signature products',
     viewAll5: 'View all 5 products',
     mainSite: 'Shop on the main site',
+    themeDark: 'Dark mode',
+    themeLight: 'Light mode',
   },
 };
