@@ -432,53 +432,47 @@ function Home({
   const hero = PRODUCTS[0];
   return (
     <>
-      <section className="bg-stone dark:bg-[#161a1d]">
-        <div className="mx-auto grid md:min-h-[calc(100vh-4rem)] md:grid-cols-[55%_45%]">
-          {/* Big image, full-bleed: one photo, no card, no text over it.
-              The hero banner keeps object-cover (only product photos are
-              object-contain — never cropped). */}
-          {/* Main hero image — Jaber's own heroImageUrl always wins;
-              otherwise the demo hero banner while demos are on; when
-              demos are off and no heroImageUrl is set, the fallback is
-              exactly as before: the first product's photo. */}
-          <div className="bg-stone-dark dark:bg-[#26292e]">
-            <img
-              src={site.heroImageUrl || (site.showDemo ? DEMO_HERO_BANNER : hero.gallery[0])}
-              alt={lang === 'bn' ? hero.nameBn : hero.name}
-              width={1024}
-              height={1024}
-              fetchPriority="high"
-              loading="eager"
-              decoding="async"
-              sizes="(max-width: 767px) 100vw, 55vw"
-              className="aspect-[4/5] w-full object-cover md:aspect-auto md:h-full md:min-h-[calc(100vh-4rem)]"
-            />
-          </div>
-          {/* Plain text panel: eyebrow + giant type + one subline + one black button. */}
-          <div className="flex flex-col items-start justify-center px-6 py-12 sm:px-10 md:py-16">
-            <p
-              className="hero-anim text-xs font-bold uppercase tracking-[0.25em] text-royal-deep dark:text-[#0c96fe]"
-              style={{ animationDelay: '0ms' }}
-            >
-              {t.heroEyebrow}
-            </p>
-            <h1
-              className="hero-anim font-display mt-5 whitespace-pre-line text-6xl font-semibold uppercase leading-[0.95] tracking-tight text-pine dark:text-[#f0f2ed] sm:text-7xl lg:text-8xl"
-              style={{ animationDelay: '80ms' }}
-            >
-              {t.heroTitle}
-            </h1>
-            <p className="hero-anim mt-5 text-lg text-ink-soft dark:text-[#c9cdc4]" style={{ animationDelay: '160ms' }}>
-              {t.heroSub}
-            </p>
-            <a
-              href="#/shop"
-              className="hero-anim mt-9 inline-flex min-h-12 w-full items-center justify-center bg-ink px-9 text-sm font-bold uppercase tracking-[0.15em] text-white transition-colors hover:bg-pine dark:bg-[#f0f2ed] dark:text-[#161a1d] dark:hover:bg-white sm:w-auto"
-              style={{ animationDelay: '240ms' }}
-            >
-              {t.shopNow}
-            </a>
-          </div>
+      {/* The one and only main hero — FabriLife model, as Jaber decided
+          2026-11-29: ONLY the big image, no headline, no tagline, no text
+          on the image. Same as the gateway hero: the image is a link to
+          the shop, two small Apple-style pill buttons at the bottom
+          centre. The hero banner keeps object-cover (only product photos
+          are object-contain — never cropped).
+          Image priority: Jaber's own heroImageUrl always wins; otherwise
+          the demo hero banner while demos are on; when demos are off and
+          no heroImageUrl is set, the fallback is the first product's photo. */}
+      <section className="relative">
+        <a href="#/shop" className="block">
+          <img
+            src={site.heroImageUrl || (site.showDemo ? DEMO_HERO_BANNER : hero.gallery[0])}
+            alt={lang === 'bn' ? hero.nameBn : hero.name}
+            width={1600}
+            height={1000}
+            fetchPriority="high"
+            loading="eager"
+            decoding="async"
+            sizes="100vw"
+            className="h-[60vh] min-h-[380px] w-full object-cover sm:h-[66vh]"
+          />
+        </a>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/30 to-transparent"
+        />
+        {/* Small Apple-style pill buttons, centred at the bottom — quiet, not bold. */}
+        <div className="absolute inset-x-0 bottom-5 flex flex-wrap items-center justify-center gap-2 px-4">
+          <a
+            href="#/shop"
+            className="inline-flex min-h-9 items-center justify-center rounded-full bg-[#161a1d]/90 px-5 text-xs font-semibold tracking-[0.12em] text-white backdrop-blur transition-colors hover:bg-[#161a1d] dark:bg-black/85 dark:hover:bg-black"
+          >
+            {t.shopNow}
+          </a>
+          <a
+            href="#/shop"
+            className="inline-flex min-h-9 items-center justify-center rounded-full bg-white/90 px-5 text-xs font-semibold tracking-[0.12em] text-[#161a1d] backdrop-blur transition-colors hover:bg-white dark:bg-[#f0f2ed]/90 dark:text-[#161a1d] dark:hover:bg-[#f0f2ed]"
+          >
+            {t.viewCollection}
+          </a>
         </div>
       </section>
 
@@ -649,7 +643,7 @@ function HomeSectionBlock({
     ? section.products.filter((p) => p.slug !== hero.slug).slice(0, 6)
     : section.products.slice(0, 10);
   return (
-    <section className="mx-auto max-w-6xl px-4 py-3 sm:px-6 md:py-4">
+    <section className="mx-auto max-w-6xl px-4 py-2 sm:px-6 md:py-3">
       {/* Thin eyebrow label only (Jaber, 2026-11-29: keep the thin
           TOPWEAR / BOTTOMWEAR line, in the gap). The big section title
           moved ONTO the hero image (bottom, small, light); a section
@@ -701,7 +695,7 @@ function HomeSectionBlock({
           <HomeThumb key={p.id} product={p} lang={lang} />
         ))}
       </div>
-      <div className="mt-4 flex justify-end">
+      <div className="mt-2 flex justify-end">
         <a
           href="#/shop"
           className="inline-flex min-h-11 items-center gap-1 rounded-md border border-line bg-white px-4 text-sm font-semibold shadow-sm transition-colors hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
@@ -729,7 +723,7 @@ function HomeThumb({ product, lang }: { product: Product; lang: Lang }) {
         decoding="async"
         className="aspect-square w-full object-contain"
       />
-      <span className="taka absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink px-2.5 py-1 text-xs font-bold text-white dark:bg-[#f0f2ed] dark:text-[#161a1d]">
+      <span className="taka absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-xs font-bold tabular-nums text-[#161a1d] shadow-[0_1px_6px_rgba(0,0,0,0.15)] dark:bg-[#26292e] dark:text-[#f0f2ed]">
         {formatTaka(product.price)}
       </span>
     </a>
