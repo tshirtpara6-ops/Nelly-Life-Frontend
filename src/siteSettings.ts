@@ -59,6 +59,19 @@ export const SETTINGS_URL = 'https://nelly-life.onrender.com/api/settings';
 const CACHE_KEY = 'neyli-site-settings';
 const FETCH_TIMEOUT_MS = 2500;
 
+// WAKE-UP — feather-light, nothing heavy added to the page: on every visit
+// this quietly taps Vercel awake in the background (fire-and-forget, never
+// waited on, never shown). The Render admin is already woken by the settings
+// fetch below, so both backends are warm by the time anything needs them.
+export const VERCEL_URL = 'https://nelly-life-six.vercel.app/';
+function wakeVercel(): void {
+  try {
+    fetch(VERCEL_URL, { mode: 'no-cors', keepalive: true, cache: 'no-store' }).catch(() => {});
+  } catch {
+    // the wake-up must never touch the page
+  }
+}
+
 function isRealText(v: unknown): v is string {
   if (typeof v !== 'string') return false;
   const s = v.trim();
@@ -150,6 +163,7 @@ export function useSiteSettings(): SiteSettings {
   const [settings, setSettings] = useState<SiteSettings>(() => readCache());
   useEffect(() => {
     let live = true;
+    wakeVercel();
     fetchSettings().then((fresh) => {
       if (live && fresh) setSettings(fresh);
     });
