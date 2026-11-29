@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 
 const STORAGE_KEY = 'neyli-theme';
 
-/* Dark / light theme for the gateway.
+/* Dark / light theme — copied from the gateway (fixed/src/useTheme.ts).
    - Light is the default face: on a first visit there is no stored choice
-     and the page stays white. Dark applies ONLY when the visitor chose it
+     and the page stays light. Dark applies ONLY when the visitor chose it
      before (stored in localStorage) — the tiny inline script in index.html
      adds the `dark` class to <html> before first paint, so there is no
      white flash for returning dark-mode visitors.

@@ -1,13 +1,23 @@
 // Site Settings — live values from the Nelly Life admin (Render).
-// The admin panel (/secure-admin > Settings > সাইট ডিজাইন) stores these in
-// its database; the public site fetches them from /api/settings.
+// Copied pattern from the gateway (fixed/src/siteSettings.ts):
+// FALLBACK FIRST — the shop renders instantly from DEFAULT_SITE_SETTINGS.
+// The fetch runs in the background with a short timeout (Render free
+// sleeps), and only replaces a value when the fetched value is real —
+// placeholder values from the admin database (e.g. "01XXXXXXXXX",
+// "support@example.com", "+880 1XXX-XXXXXX") are ignored so they can
+// never leak onto the site. The last good fetch is cached in localStorage.
 //
-// FALLBACK FIRST: the page renders instantly from DEFAULT_SITE_SETTINGS.
-// The fetch runs in the background with a short timeout (Render free sleeps),
-// and only replaces a value when the fetched value is real — placeholder
-// values from the admin database (e.g. "01XXXXXXXXX", "support@example.com",
-// "+880 1XXX-XXXXXX") are ignored so they can never leak onto the site.
-// The last good fetch is cached in localStorage for the next visit.
+// DELIVERY FEES — fallback defaults Dhaka ৳80 / outside ৳130 (the values
+// in the shop code today AND in live Render /api/settings, verified
+// 2026-11-29). This resolves the old 60/120 vs 80/130 conflict: the live
+// settings win when they arrive, and Jaber sets the real numbers herself
+// in admin Settings. FREE_DELIVERY_MIN default ৳1300 (the gateway
+// trust-line value; the server does NOT apply a threshold today — see
+// checkout.ts — so the shop shows its own totals and the confirmation
+// always shows the server's authoritative numbers).
+// bKash/Nagad numbers: shown ONLY when real. Live /api/settings today
+// returns "01XXXXXXXXX" placeholders, so the checkout shows a notice
+// instead of a number until Jaber sets the real ones in admin Settings.
 
 import { useEffect, useState } from 'react';
 
@@ -31,6 +41,24 @@ export interface SiteSettings {
   contactPhone: string; // display form, e.g. 01840-385567
   contactEmail: string;
   shopAddress: string;
+  // Delivery — settings-driven; fallbacks are the verified 80/130.
+  deliveryChargeInside: number;
+  deliveryChargeOutside: number;
+  freeDeliveryMin: number; // subtotal >= this → ৳0 delivery (shop-side)
+  // Manual payments — numbers shown ONLY when real (no placeholder).
+  bkashNumber: string; // '' = not set yet
+  bkashInstructions: string;
+  nagadNumber: string; // '' = not set yet
+  nagadInstructions: string;
+  // Social profile URLs. facebookUrl/instagramUrl fall back to the known
+  // profiles; tiktok/youtube/twitter/threads have NO fallback — those
+  // icons show only when a real URL is set.
+  facebookUrl: string;
+  instagramUrl: string;
+  tiktokUrl: string;
+  youtubeUrl: string;
+  twitterUrl: string;
+  threadsUrl: string;
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
@@ -53,23 +81,40 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   contactPhone: '01840-385567',
   contactEmail: 'neylilife@gmail.com',
   shopAddress: 'Mohammadpur, Dhaka 1207',
+  deliveryChargeInside: 80,
+  deliveryChargeOutside: 130,
+  freeDeliveryMin: 1300,
+  bkashNumber: '',
+  bkashInstructions: '',
+  nagadNumber: '',
+  nagadInstructions: '',
+  facebookUrl: 'https://www.facebook.com/neylilife',
+  instagramUrl: 'https://www.instagram.com/neyliilife',
+  tiktokUrl: '',
+  youtubeUrl: '',
+  twitterUrl: '',
+  threadsUrl: '',
 };
 
-export const SETTINGS_URL = 'https://nelly-life.onrender.com/api/settings';
+export const RENDER_ORIGIN = 'https://nelly-life.onrender.com';
+export const SETTINGS_URL = `${RENDER_ORIGIN}/api/settings`;
+export const GATEWAY_URL = 'https://nelly-life-gateway.pages.dev';
 const CACHE_KEY = 'neyli-site-settings';
 const FETCH_TIMEOUT_MS = 2500;
 
-// WAKE-UP — feather-light, nothing heavy added to the page: on every visit
-// this quietly taps Vercel awake in the background (fire-and-forget, never
-// waited on, never shown). The Render admin is already woken by the settings
-// fetch below, so both backends are warm by the time anything needs them.
+// WAKE-UP — feather-light, copied from the gateway: on every visit this
+// quietly taps the backends awake in the background (fire-and-forget,
+// never waited on, never shown). Vercel (static, CDN-served) + Render
+// /api/health with NO timeout on purpose — the settings fetch gives up
+// after 2.5s, which can kill the wake before Render finishes starting.
+// Customer links never depend on it: the page renders from built-in
+// defaults even while Render sleeps.
 export const VERCEL_URL = 'https://nelly-life-six.vercel.app/';
-// GATEWAY_URL — the Cloudflare front page, the brand's home. On this shop,
-// Home and the logo always go back to the Gateway (Jaber, 2026-11-29).
-export const GATEWAY_URL = 'https://nelly-life-gateway.pages.dev';
-function wakeVercel(): void {
+export const RENDER_HEALTH_URL = `${RENDER_ORIGIN}/api/health`;
+export function wakeBackends(): void {
   try {
     fetch(VERCEL_URL, { mode: 'no-cors', keepalive: true, cache: 'no-store' }).catch(() => {});
+    fetch(RENDER_HEALTH_URL, { mode: 'no-cors', keepalive: true, cache: 'no-store' }).catch(() => {});
   } catch {
     // the wake-up must never touch the page
   }
@@ -94,6 +139,20 @@ function isRealWhatsapp(v: unknown): v is string {
   return digits.length >= 10 && digits.length <= 15 && !/X/i.test(v);
 }
 
+/** A payment number is real only if it has no placeholder X's and looks
+    like a Bangladeshi mobile number (11 digits starting 01, or 13
+    starting 8801). "01XXXXXXXXX" fails this and is treated as unset. */
+function isRealPaymentNumber(v: unknown): v is string {
+  if (typeof v !== 'string') return false;
+  const d = v.replace(/\D/g, '');
+  if (/X/i.test(v)) return false;
+  return /^01[3-9]\d{8}$/.test(d) || /^8801[3-9]\d{8}$/.test(d);
+}
+
+function isRealMoney(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
 /** Merge a fetched settings object over the defaults, keeping only real values. */
 export function sanitizeSettings(raw: unknown): SiteSettings {
   const d = DEFAULT_SITE_SETTINGS;
@@ -101,6 +160,8 @@ export function sanitizeSettings(raw: unknown): SiteSettings {
   const r = raw as Record<string, unknown>;
   const text = (key: keyof SiteSettings, fallback: string) =>
     isRealText(r[key]) ? (r[key] as string).trim() : fallback;
+  const money = (key: 'deliveryChargeInside' | 'deliveryChargeOutside' | 'freeDeliveryMin') =>
+    isRealMoney(r[key]) ? (r[key] as number) : d[key];
   return {
     storeName: text('storeName', d.storeName),
     heroImageUrl: isRealUrl(r.heroImageUrl) ? (r.heroImageUrl as string).trim() : '',
@@ -123,6 +184,19 @@ export function sanitizeSettings(raw: unknown): SiteSettings {
     contactPhone: text('contactPhone', d.contactPhone),
     contactEmail: text('contactEmail', d.contactEmail),
     shopAddress: text('shopAddress', d.shopAddress),
+    deliveryChargeInside: money('deliveryChargeInside'),
+    deliveryChargeOutside: money('deliveryChargeOutside'),
+    freeDeliveryMin: money('freeDeliveryMin'),
+    bkashNumber: isRealPaymentNumber(r.bkashNumber) ? (r.bkashNumber as string).trim() : '',
+    bkashInstructions: text('bkashInstructions', ''),
+    nagadNumber: isRealPaymentNumber(r.nagadNumber) ? (r.nagadNumber as string).trim() : '',
+    nagadInstructions: text('nagadInstructions', ''),
+    facebookUrl: isRealUrl(r.facebookUrl) ? (r.facebookUrl as string).trim() : d.facebookUrl,
+    instagramUrl: isRealUrl(r.instagramUrl) ? (r.instagramUrl as string).trim() : d.instagramUrl,
+    tiktokUrl: isRealUrl(r.tiktokUrl) ? (r.tiktokUrl as string).trim() : '',
+    youtubeUrl: isRealUrl(r.youtubeUrl) ? (r.youtubeUrl as string).trim() : '',
+    twitterUrl: isRealUrl(r.twitterUrl) ? (r.twitterUrl as string).trim() : '',
+    threadsUrl: isRealUrl(r.threadsUrl) ? (r.threadsUrl as string).trim() : '',
   };
 }
 
@@ -161,12 +235,13 @@ async function fetchSettings(): Promise<SiteSettings | null> {
  * Returns the site settings: cached values (or built-in defaults) instantly,
  * then the live admin values once the background fetch finishes.
  * The page never waits on the network and never shows a broken layout.
+ * Also fires the wake-up taps (Vercel + Render) on page load.
  */
 export function useSiteSettings(): SiteSettings {
   const [settings, setSettings] = useState<SiteSettings>(() => readCache());
   useEffect(() => {
     let live = true;
-    wakeVercel();
+    wakeBackends();
     fetchSettings().then((fresh) => {
       if (live && fresh) setSettings(fresh);
     });
@@ -175,4 +250,16 @@ export function useSiteSettings(): SiteSettings {
     };
   }, []);
   return settings;
+}
+
+/** Shop-side delivery fee from settings: free when the subtotal reaches
+    the threshold, otherwise the settings fee for the zone. */
+export function deliveryFeeFor(
+  settings: SiteSettings,
+  subtotal: number,
+  zone: 'inside' | 'outside',
+): number {
+  if (subtotal <= 0) return 0;
+  if (subtotal >= settings.freeDeliveryMin) return 0;
+  return zone === 'inside' ? settings.deliveryChargeInside : settings.deliveryChargeOutside;
 }

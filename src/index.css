@@ -1,25 +1,13 @@
 @import "tailwindcss";
 
-/* Class-based dark mode (Tailwind v4): the theme toggle adds/removes the
-   `dark` class on <html>. Light is the default face — dark only when the
-   visitor chose it (stored in localStorage, applied before first paint
-   by the inline script in index.html). */
+/* Class-based dark mode (Tailwind v4, copied from the gateway): the theme
+   toggle adds/removes the `dark` class on <html>. Light is the default
+   face — dark only when the visitor chose it (stored in localStorage,
+   applied before first paint by the inline script in index.html).
+   DARK MODE palette (gateway tokens): page #161a1d, surfaces #1d1f24,
+   soft surfaces #26292e, ink #f0f2ed, ink-soft #c9cdc4, muted #9aa0a6,
+   hairline #2e3237. Link blue brightens to #0C96FE on dark. */
 @custom-variant dark (&:where(.dark, .dark *));
-
-/* "Neyli Taka" — the original site's @font-face for the ৳ glyph
-   (Noto Serif Bengali woff2, U+09F3), so taka prices render in the
-   original serif style. */
-@font-face {
-  font-family: "Neyli Taka";
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url(https://fonts.gstatic.com/s/notoserifbengali/v31/hYkhPvggTvnzO14VSXltirUdnnkt1pwmWrprmO7RjE0a5BtdKyg8JCJZ.woff2) format("woff2");
-  unicode-range: U+09F3;
-  size-adjust: 104%;
-  ascent-override: 94%;
-  descent-override: 24%;
-}
 
 /* Brand palette — decided by Jaber, 2026-11-29: blue + light black,
    plus a warm yellow-red accent (orange) for the most important actions.
@@ -30,16 +18,10 @@
    - Warm orange #F97316 / deep #EA580C: ONLY Order Now, Add to Cart,
      price highlights and small badges — pops on both light and dark.
    - Light orange #FDBA74: accent text on dark navy only.
-   No teal, no gold, no neon gradients anywhere.
-   DARK MODE (same palette, original admin dark tokens #10110f/#171916
-   as the model): page #161a1d (ink), surfaces #1d1f24 (light black),
-   soft surfaces #26292e, ink #f0f2ed, ink-soft #c9cdc4, muted #9aa0a6,
-   hairline #2e3237. Link blue brightens to #0C96FE on dark so it
-   stays readable; orange #F97316 pops on both modes. */
+   No teal, no gold, no neon gradients anywhere. */
 @theme {
   --font-display: "Cormorant Garamond", "Noto Serif Bengali", Georgia, serif;
   --font-sans: "Manrope", "Noto Serif Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", "Neyli Taka", "Noto Serif Bengali", ui-monospace, SFMono-Regular, monospace;
   --color-pine: #0b2a4a;
   --color-pine-soft: #14315c;
   --color-royal: #0c63e5;

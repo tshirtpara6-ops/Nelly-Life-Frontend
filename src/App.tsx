@@ -1,66 +1,196 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Banknote,
+  AtSign,
+  Check,
   ChevronRight,
   Facebook,
   Instagram,
   Mail,
   Menu,
+  Minus,
   Moon,
   Phone,
-  ShieldCheck,
+  Plus,
+  Search,
+  ShoppingBag,
   Sun,
+  Trash2,
   Truck,
   X,
+  Youtube,
 } from 'lucide-react';
 import { STRINGS, type Lang } from './i18n';
+import {
+  CATEGORIES,
+  formatTaka,
+  productBySlug,
+  PRODUCTS,
+  type Audience,
+  type Product,
+  type ProductColor,
+} from './data/products';
+import {
+  deliveryFeeFor,
+  GATEWAY_URL,
+  RENDER_ORIGIN,
+  useSiteSettings,
+  type SiteSettings,
+} from './siteSettings';
 import { useTheme } from './useTheme';
-import { useSiteSettings, VERCEL_URL, GATEWAY_URL, type SiteSettings } from './siteSettings';
-import { FACEBOOK_URL, formatTaka, PRODUCTS, type Product } from './data/products';
+import {
+  fetchConfirmation,
+  placeOrder,
+  resolveCartItems,
+  type MissingItem,
+  type PlacedOrder,
+} from './checkoutApi';
 
-/* ---------------------------------------------------------------------------
-   Neyli Life — LIGHT GATEWAY (Cloudflare)
-   This page is only the front door. It faithfully matches the ORIGINAL
-   website's look (Google AI Assistant build): stone background #f4f5f2,
-   1060px container, Cormorant Garamond display + Manrope sans + Noto Serif
-   Bengali, white rounded-md cards with #dfe3e8 borders, the SVG wordmark,
-   and a white footer. No cart, no shop page, no product detail, no
-   checkout here — every action link opens the matching page on Vercel
-   (https://nelly-life-six.vercel.app/), which serves the full storefront
-   with the same hash routes (#/shop, #/product/<slug>).
-   The wake-up logic + settings fetch live in siteSettings.ts and are
-   untouched: on every visit the page quietly wakes Vercel and Render
-   in the background while rendering instantly from built-in defaults.
---------------------------------------------------------------------------- */
+interface CartItem {
+  slug: string;
+  name: string;
+  nameBn: string;
+  color: string;
+  colorBn: string;
+  size: string;
+  price: number;
+  image: string;
+  qty: number;
+}
 
-const WORDMARK = './assets/aistudio/nylilifebg_for_light_b_7d91a838.svg';
-const INSTAGRAM_URL = 'https://www.instagram.com/neyliilife';
+type Route =
+  | { view: 'home' }
+  | { view: 'shop'; category?: string; audience?: string }
+  | { view: 'product'; slug: string }
+  | { view: 'checkout' };
 
-const vercelShop = `${VERCEL_URL}#/shop`;
-const vercelProduct = (slug: string) => `${VERCEL_URL}#/product/${slug}`;
+// Gateway mega-menu links (fixed/src/App.tsx) — matched exactly:
+//   category: `${VERCEL_URL}#/shop/category/${encodeURIComponent(p.category)}`
+//   audience: `${VERCEL_URL}#/shop/audience/${aud}`  (aud = men/women/teens/kids)
+// decodeURIComponent reverses the category encoding here.
+function parseHash(): Route {
+  const h = window.location.hash.replace(/^#\/?/, '');
+  const parts = h.split('/').filter(Boolean);
+  if (parts[0] === 'shop') {
+    if (parts[1] === 'category' && parts[2]) {
+      try {
+        return { view: 'shop', category: decodeURIComponent(parts[2]) };
+      } catch {
+        return { view: 'shop', category: parts[2] };
+      }
+    }
+    if (parts[1] === 'audience' && parts[2]) {
+      return { view: 'shop', audience: parts[2] };
+    }
+    return { view: 'shop' };
+  }
+  if (parts[0] === 'product' && parts[1]) return { view: 'product', slug: parts[1] };
+  if (parts[0] === 'checkout') return { view: 'checkout' };
+  return { view: 'home' };
+}
+
+function go(path: string) {
+  window.location.hash = '#/' + path;
+  window.scrollTo({ top: 0 });
+}
 
 export default function App() {
   const [lang, setLang] = useState<Lang>('bn');
+  const [route, setRoute] = useState<Route>(parseHash);
+  const site = useSiteSettings();
+  const { dark, toggleTheme } = useTheme();
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('neyli-cart') || '[]');
+      // Bug guard: a damaged or non-array value in localStorage must not
+      // crash the page — fall back to an empty cart.
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(
+        (i): i is CartItem =>
+          i !== null &&
+          typeof i === 'object' &&
+          typeof i.slug === 'string' &&
+          typeof i.price === 'number' &&
+          typeof i.qty === 'number' &&
+          i.qty > 0,
+      );
+    } catch {
+      return [];
+    }
+  });
+  const [cartOpen, setCartOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
+  const [delivery, setDelivery] = useState<'inside' | 'outside'>('inside');
+  const [added, setAdded] = useState('');
+
   const t = STRINGS[lang];
 
-  // Dark / light theme — light is the default face; the choice persists
-  // in localStorage and is applied before first paint (index.html).
-  const { dark, toggleTheme } = useTheme();
+  useEffect(() => {
+    const onHash = () => setRoute(parseHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
-  // Live site settings from the admin (Render) — renders instantly from
-  // built-in defaults, then upgrades in the background when the fetch lands.
-  // This hook also fires the wake-up taps (Vercel + Render) on page load.
-  const site = useSiteSettings();
+  useEffect(() => {
+    localStorage.setItem('neyli-cart', JSON.stringify(cart));
+  }, [cart]);
 
+  const cartCount = cart.reduce((s, i) => s + i.qty, 0);
+  const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  // Delivery fee comes from live admin Settings (fallback Dhaka ৳80 /
+  // outside ৳130); free when the subtotal reaches the threshold.
+  const deliveryFee = deliveryFeeFor(site, subtotal, delivery);
+  const freeDelivery = subtotal > 0 && subtotal >= site.freeDeliveryMin;
+  const total = subtotal + deliveryFee;
+
+  function addToCart(p: Product, color: ProductColor, size: string, qty = 1) {
+    const key = p.slug + '|' + color.name + '|' + size;
+    setCart((prev) => {
+      const found = prev.find((i) => i.slug + '|' + i.color + '|' + i.size === key);
+      if (found) {
+        return prev.map((i) =>
+          i.slug + '|' + i.color + '|' + i.size === key ? { ...i, qty: i.qty + qty } : i,
+        );
+      }
+      return [
+        ...prev,
+        {
+          slug: p.slug,
+          name: p.name,
+          nameBn: p.nameBn,
+          color: color.name,
+          colorBn: color.nameBn,
+          size,
+          price: p.price,
+          image: p.image,
+          qty,
+        },
+      ];
+    });
+    setAdded(p.slug);
+    setTimeout(() => setAdded(''), 1600);
+    setCartOpen(true);
+  }
+
+  function buyNow(p: Product, color: ProductColor, size: string, qty = 1) {
+    addToCart(p, color, size, qty);
+    setCartOpen(false);
+    go('checkout');
+  }
+
+  function setQty(slug: string, color: string, size: string, qty: number) {
+    setCart((prev) =>
+      qty <= 0
+        ? prev.filter((i) => !(i.slug === slug && i.color === color && i.size === size))
+        : prev.map((i) => (i.slug === slug && i.color === color && i.size === size ? { ...i, qty } : i)),
+    );
+  }
+
+  const product = route.view === 'product' ? productBySlug(route.slug) : undefined;
   const announcement =
     site.announcementEnabled && (lang === 'bn' ? site.announcementTextBn : site.announcementTextEn);
 
   return (
-    <div
-      lang={lang}
-      className="flex min-h-screen flex-col bg-[#f4f5f2] text-[#161a1d] dark:bg-[#161a1d] dark:text-[#f0f2ed]"
-    >
+    <div lang={lang} className="min-h-screen bg-stone text-ink dark:bg-[#161a1d] dark:text-[#f0f2ed]">
       {announcement && (
         <p className="bg-[#161a1d] px-4 py-2 text-center text-xs font-semibold tracking-wide text-white dark:bg-black dark:text-[#f0f2ed]">
           {announcement}
@@ -70,27 +200,118 @@ export default function App() {
         t={t}
         lang={lang}
         setLang={setLang}
+        cartCount={cartCount}
+        onCart={() => setCartOpen(true)}
         mobileNav={mobileNav}
         setMobileNav={setMobileNav}
         dark={dark}
         toggleTheme={toggleTheme}
       />
-      <main className="flex-1">
-        <Hero t={t} lang={lang} site={site} />
-        <TrustStrip t={t} />
-        <Featured t={t} lang={lang} />
+      <main>
+        {route.view === 'home' && (
+          <Home
+            t={t}
+            lang={lang}
+            onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])}
+            added={added}
+            site={site}
+          />
+        )}
+        {route.view === 'shop' && (
+          <Shop
+            key={`${route.category ?? ''}|${route.audience ?? ''}`}
+            t={t}
+            lang={lang}
+            onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])}
+            added={added}
+            site={site}
+            initialCategory={route.category}
+            initialAudience={route.audience}
+          />
+        )}
+        {route.view === 'product' && product && (
+          <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} onBuyNow={buyNow} site={site} />
+        )}
+        {route.view === 'product' && !product && (
+          <div className="mx-auto max-w-3xl px-4 py-24 text-center">
+            <p className="text-lg font-semibold">{t.notFound}</p>
+            <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.notFoundSub}</p>
+            <button
+              onClick={() => go('shop')}
+              className="mt-6 inline-flex min-h-12 items-center rounded-full bg-royal px-6 font-semibold text-white"
+            >
+              {t.backToShop}
+            </button>
+          </div>
+        )}
+        {route.view === 'checkout' && (
+          <CheckoutView
+            t={t}
+            lang={lang}
+            cart={cart}
+            site={site}
+            delivery={delivery}
+            setDelivery={setDelivery}
+            subtotal={subtotal}
+            deliveryFee={deliveryFee}
+            freeDelivery={freeDelivery}
+            total={total}
+            onOrderPlaced={() => setCart([])}
+          />
+        )}
+        {route.view !== 'checkout' && (
+          <>
+            <HowToOrder t={t} />
+            <ContactSection t={t} lang={lang} site={site} />
+          </>
+        )}
       </main>
       <Footer t={t} lang={lang} site={site} />
+      {/* Sticky cart button: always reachable on mobile, shows count + total. */}
+      {cartCount > 0 && !cartOpen && route.view !== 'checkout' && (
+        <button
+          onClick={() => setCartOpen(true)}
+          aria-label={t.yourCart}
+          className="fixed bottom-5 right-5 z-40 inline-flex min-h-14 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-white shadow-lg shadow-accent/30 hover:bg-accent-deep"
+        >
+          <ShoppingBag size={20} />
+          <span className="grid h-6 min-w-6 place-items-center rounded-full bg-white px-1 text-sm font-bold text-accent-deep">
+            {cartCount}
+          </span>
+          <span className="taka">{formatTaka(total)}</span>
+        </button>
+      )}
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        t={t}
+        lang={lang}
+        cart={cart}
+        setQty={setQty}
+        subtotal={subtotal}
+        delivery={delivery}
+        setDelivery={setDelivery}
+        deliveryFee={deliveryFee}
+        freeDelivery={freeDelivery}
+        total={total}
+        site={site}
+        onCheckout={() => {
+          setCartOpen(false);
+          go('checkout');
+        }}
+      />
     </div>
   );
 }
 
-/* ---------------- Header — original Navbar ---------------- */
+/* ---------------- Header ---------------- */
 
 function Header({
   t,
   lang,
   setLang,
+  cartCount,
+  onCart,
   mobileNav,
   setMobileNav,
   dark,
@@ -99,329 +320,1677 @@ function Header({
   t: Record<string, string>;
   lang: Lang;
   setLang: (l: Lang) => void;
+  cartCount: number;
+  onCart: () => void;
   mobileNav: boolean;
   setMobileNav: (v: boolean) => void;
   dark: boolean;
   toggleTheme: () => void;
 }) {
-  // Home + the logo always go back to the Gateway (Jaber); Shop opens Vercel;
-  // Contact scrolls to the footer on this page.
-  const navLinks = [
-    { label: t.home, href: GATEWAY_URL, external: true },
-    { label: t.shop, href: vercelShop, external: true },
-    { label: t.contact, href: '#contact', external: false },
-  ];
   return (
-    <header className="sticky top-0 z-40 border-b border-[#dfe3e8] bg-[#ffffff]/95 backdrop-blur-md dark:border-[#2e3237] dark:bg-[#1d1f24]/95">
-      <div className="mx-auto flex h-14 max-w-[1060px] items-center justify-between gap-2 px-4 sm:gap-8 sm:px-6">
-        {/* Brand SVG wordmark (light asset), exactly as the original Navbar.
-            The wordmark is dark royal blue on transparent, so in dark mode
-            it sits on a small light chip — the logo itself never changes. */}
-        <a
-          href={GATEWAY_URL}
-          className="inline-flex shrink-0 items-center whitespace-nowrap dark:rounded-md dark:bg-[#f4f5f2] dark:px-2 dark:py-1"
-          aria-label="Neyli Life"
+    <header className="sticky top-0 z-40 border-b border-line bg-stone/95 backdrop-blur dark:border-[#2e3237] dark:bg-[#1d1f24]/95">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 sm:px-6">
+        <button
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-stone-dark dark:hover:bg-[#26292e] lg:hidden"
+          onClick={() => setMobileNav(!mobileNav)}
+          aria-label="Menu"
         >
-          <img src={WORDMARK} alt="Neyli Life" className="h-[18px] w-auto sm:h-7" />
+          {mobileNav ? <X size={22} /> : <Menu size={22} />}
+        </button>
+        {/* Logo + Home NEVER go back to the shop home — they go to the
+            Gateway (nelly-life-gateway.pages.dev), the site's front door. */}
+        <a href={GATEWAY_URL} className="flex items-center gap-2.5" onClick={() => setMobileNav(false)}>
+          <img
+            src="./assets/aistudio/nylilifeicon_for_light_b_6da83587.svg"
+            alt="Neyli Life"
+            className="h-9 w-9 dark:hidden"
+          />
+          <img
+            src="./assets/aistudio/nylilifeicon_for_dark_b_dd328533.svg"
+            alt="Neyli Life"
+            className="hidden h-9 w-9 dark:block"
+          />
+          <span className="font-display text-2xl font-semibold tracking-wide text-pine dark:text-[#f0f2ed]">
+            Neyli <span className="text-royal dark:text-[#0c96fe]">Life</span>
+          </span>
         </a>
-
-        <nav className="hidden items-center gap-2 text-sm font-medium text-[#4a5159] dark:text-[#c9cdc4] md:flex">
-          {navLinks.map((item) => (
-            <a
-              key={item.label}
-              href={item.href}
-              className="shrink-0 whitespace-nowrap rounded-md border border-transparent px-3 py-1.5 transition-colors hover:bg-[#eff2f5] hover:text-[#161a1d] dark:hover:bg-[#26292e] dark:hover:text-[#f0f2ed]"
-            >
-              {item.label}
-            </a>
-          ))}
+        <nav className="ml-6 hidden items-center gap-6 text-sm font-medium lg:flex">
+          <a href={GATEWAY_URL} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
+          <a href="#/shop" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.shop}</a>
+          <a href="#how" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.howToOrder}</a>
+          <a href="#contact" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.contact}</a>
         </nav>
-
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <div
-            role="group"
-            aria-label="Language"
-            className="inline-flex h-10 shrink-0 items-center gap-0.5 rounded-md border border-[#dfe3e8] bg-[#f4f5f2] p-0.5 text-[11px] font-medium dark:border-[#2e3237] dark:bg-[#161a1d]"
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            onClick={toggleTheme}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-line bg-white hover:bg-stone-dark dark:border-[#2e3237] dark:bg-[#26292e] dark:hover:bg-[#2e3237]"
+            aria-label={dark ? 'Light mode' : 'Dark mode'}
           >
+            {dark ? <Sun size={20} /> : <Moon size={20} />}
+          </button>
+          <div className="flex rounded-full border border-line bg-white p-1 text-xs font-semibold dark:border-[#2e3237] dark:bg-[#26292e]">
             <button
-              type="button"
               onClick={() => setLang('bn')}
-              aria-pressed={lang === 'bn'}
-              className={`h-8 cursor-pointer whitespace-nowrap rounded border px-2.5 transition-colors ${
-                lang === 'bn'
-                  ? 'border-transparent bg-[#0c63e5] font-semibold text-white'
-                  : 'border-transparent text-[#4a5159] hover:bg-white hover:text-[#161a1d] dark:text-[#c9cdc4] dark:hover:bg-[#26292e] dark:hover:text-[#f0f2ed]'
-              }`}
+              className={`min-h-8 rounded-full px-3 ${lang === 'bn' ? 'bg-royal text-white' : 'text-ink-soft dark:text-[#c9cdc4]'}`}
             >
               বাংলা
             </button>
             <button
-              type="button"
               onClick={() => setLang('en')}
-              aria-pressed={lang === 'en'}
-              className={`h-8 cursor-pointer whitespace-nowrap rounded border px-2.5 transition-colors ${
-                lang === 'en'
-                  ? 'border-transparent bg-[#0c63e5] font-semibold text-white'
-                  : 'border-transparent text-[#4a5159] hover:bg-white hover:text-[#161a1d] dark:text-[#c9cdc4] dark:hover:bg-[#26292e] dark:hover:text-[#f0f2ed]'
-              }`}
+              className={`min-h-8 rounded-full px-3 ${lang === 'en' ? 'bg-royal text-white' : 'text-ink-soft dark:text-[#c9cdc4]'}`}
             >
-              English
+              EN
             </button>
           </div>
-
-          {/* Theme toggle — small minimal sun/moon button, same style as the
-              other header controls. Moon in light mode, sun in dark mode. */}
           <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={dark ? t.themeLight : t.themeDark}
-            aria-pressed={dark}
-            title={dark ? t.themeLight : t.themeDark}
-            className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-[#dfe3e8] bg-[#ffffff] text-[#161a1d] transition-colors hover:bg-[#eff2f5] dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] dark:hover:bg-[#26292e]"
+            onClick={onCart}
+            className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-royal text-white"
+            aria-label={t.cart}
           >
-            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobileNav(!mobileNav)}
-            className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-[#dfe3e8] bg-[#ffffff] text-[#161a1d] dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] md:hidden"
-            aria-label="Menu"
-          >
-            {mobileNav ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            <ShoppingBag size={20} />
+            {cartCount > 0 && (
+              <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-[11px] font-bold text-white">
+                {cartCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
-
       {mobileNav && (
-        <div className="border-t border-[#dfe3e8] bg-[#ffffff] px-4 py-3 dark:border-[#2e3237] dark:bg-[#1d1f24] md:hidden">
-          <nav className="flex flex-col gap-1">
-            {navLinks.map((item) => (
-              <a
-                key={item.label}
-                href={item.href}
-                onClick={() => setMobileNav(false)}
-                className="flex h-11 items-center rounded-md border border-transparent px-3 text-sm font-medium text-[#3d444a] transition-colors hover:bg-[#eff2f5] hover:text-[#161a1d] dark:text-[#c9cdc4] dark:hover:bg-[#26292e] dark:hover:text-[#f0f2ed]"
-              >
-                {item.label}
-              </a>
-            ))}
-          </nav>
-        </div>
+        <nav className="border-t border-line bg-stone px-4 py-3 dark:border-[#2e3237] dark:bg-[#1d1f24] lg:hidden">
+          <div className="flex flex-col gap-1 text-base font-medium">
+            <a href={GATEWAY_URL} onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.home}</a>
+            <a href="#/shop" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.shop}</a>
+            <a href="#how" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.howToOrder}</a>
+            <a href="#contact" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.contact}</a>
+          </div>
+        </nav>
       )}
     </header>
   );
 }
 
-/* ---------------- Hero — one big image only, no text on it ---------------- */
+/* ---------------- Home ---------------- */
+/* Layout UNCHANGED (Jaber) — only dark-mode colours added so both modes
+   look right. The hero banner keeps object-cover. */
 
-function Hero({ t, lang, site }: { t: Record<string, string>; lang: Lang; site: SiteSettings }) {
-  // The one and only main hero — FabriLife model, as Jaber approved:
-  // ONLY the big image, no headline, no tagline, no text on the image.
-  // HERO IMAGE COMES FROM CLOUDINARY ONLY: the URL is the one Jaber
-  // uploads in admin Settings (সাইট ডিজাইন → হিরোর বড় ছবি). There is
-  // deliberately NO local fallback photo — nothing heavy lives on
-  // Cloudflare. Until she sets it, the hero is a plain navy brand block
-  // with the pill buttons still visible, never a broken image.
-  // The button label comes from Settings too. Both buttons open Vercel.
-  const heroImg = site.heroImageUrl; // '' = not set yet
-  const button = lang === 'bn' ? site.heroButtonBn : site.heroButtonEn;
+function Home({
+  t,
+  lang,
+  onAdd,
+  added,
+  site,
+}: {
+  t: Record<string, string>;
+  lang: Lang;
+  onAdd: (p: Product) => void;
+  added: string;
+  site: SiteSettings;
+}) {
+  const hero = PRODUCTS[0];
   return (
-    <section className="relative">
-      {heroImg ? (
-        <img
-          src={heroImg}
-          alt="Neyli Life"
-          width={1600}
-          height={1000}
-          fetchPriority="high"
-          loading="eager"
-          decoding="async"
-          sizes="100vw"
-          className="h-[60vh] min-h-[380px] w-full object-cover sm:h-[66vh]"
-        />
-      ) : (
-        <div
-          aria-hidden="true"
-          className="h-[60vh] min-h-[380px] w-full bg-[#0b2a4a] sm:h-[66vh]"
-        />
-      )}
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/30 to-transparent"
-      />
-      {/* Small Apple-style pill buttons, centred at the bottom — quiet, not bold. */}
-      <div className="absolute inset-x-0 bottom-5 flex flex-wrap items-center justify-center gap-2 px-4">
-        <a
-          href={vercelShop}
-          className="inline-flex min-h-9 items-center justify-center rounded-full bg-[#161a1d]/90 px-5 text-xs font-semibold tracking-[0.12em] text-white backdrop-blur transition-colors hover:bg-[#161a1d] dark:bg-black/85 dark:hover:bg-black"
-        >
-          {button}
-        </a>
-        <a
-          href={VERCEL_URL}
-          className="inline-flex min-h-9 items-center justify-center rounded-full bg-white/90 px-5 text-xs font-semibold tracking-[0.12em] text-[#161a1d] backdrop-blur transition-colors hover:bg-white dark:bg-[#f0f2ed]/90 dark:text-[#161a1d] dark:hover:bg-[#f0f2ed]"
-        >
-          {t.viewCollection}
-        </a>
-      </div>
-    </section>
+    <>
+      <section className="bg-stone dark:bg-[#161a1d]">
+        <div className="mx-auto grid md:min-h-[calc(100vh-4rem)] md:grid-cols-[55%_45%]">
+          {/* Big image, full-bleed: one photo, no card, no text over it.
+              The hero banner keeps object-cover (only product photos are
+              object-contain — never cropped). */}
+          <div className="bg-stone-dark dark:bg-[#26292e]">
+            <img
+              src={site.heroImageUrl || hero.gallery[0]}
+              alt={lang === 'bn' ? hero.nameBn : hero.name}
+              width={1024}
+              height={1024}
+              fetchPriority="high"
+              loading="eager"
+              decoding="async"
+              sizes="(max-width: 767px) 100vw, 55vw"
+              className="aspect-[4/5] w-full object-cover md:aspect-auto md:h-full md:min-h-[calc(100vh-4rem)]"
+            />
+          </div>
+          {/* Plain text panel: eyebrow + giant type + one subline + one black button. */}
+          <div className="flex flex-col items-start justify-center px-6 py-12 sm:px-10 md:py-16">
+            <p
+              className="hero-anim text-xs font-bold uppercase tracking-[0.25em] text-royal-deep dark:text-[#0c96fe]"
+              style={{ animationDelay: '0ms' }}
+            >
+              {t.heroEyebrow}
+            </p>
+            <h1
+              className="hero-anim font-display mt-5 whitespace-pre-line text-6xl font-semibold uppercase leading-[0.95] tracking-tight text-pine dark:text-[#f0f2ed] sm:text-7xl lg:text-8xl"
+              style={{ animationDelay: '80ms' }}
+            >
+              {t.heroTitle}
+            </h1>
+            <p className="hero-anim mt-5 text-lg text-ink-soft dark:text-[#c9cdc4]" style={{ animationDelay: '160ms' }}>
+              {t.heroSub}
+            </p>
+            <a
+              href="#/shop"
+              className="hero-anim mt-9 inline-flex min-h-12 w-full items-center justify-center bg-ink px-9 text-sm font-bold uppercase tracking-[0.15em] text-white transition-colors hover:bg-pine dark:bg-[#f0f2ed] dark:text-[#161a1d] dark:hover:bg-white sm:w-auto"
+              style={{ animationDelay: '240ms' }}
+            >
+              {t.shopNow}
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section id="featured" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-deep">{t.only5}</p>
+            <h2 className="font-display mt-2 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">{t.featured}</h2>
+            <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.featuredSub}</p>
+          </div>
+          <a href="#/shop" className="inline-flex min-h-11 items-center gap-1 font-semibold text-royal dark:text-[#0c96fe]">
+            {t.viewAll5} <ChevronRight size={18} />
+          </a>
+        </div>
+        {/* Hybrid plan: 3 featured products on the landing page; all 5 live in Shop. */}
+        <div className="mt-8 grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-3">
+          {PRODUCTS.slice(0, 3).map((p, i) => (
+            <ProductCard
+              key={p.id}
+              t={t}
+              lang={lang}
+              product={p}
+              onAdd={onAdd}
+              added={added === p.slug}
+              badge={i === 0 ? t.bestseller : undefined}
+              layout="home"
+              site={site}
+            />
+          ))}
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-4 pb-4 sm:px-6">
+        <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.categories}</h2>
+        <div className="mt-5 flex flex-wrap gap-2">
+          {CATEGORIES.map((c) => (
+            <a
+              key={c}
+              href="#/shop"
+              className="inline-flex min-h-11 items-center rounded-full border border-line bg-white px-5 text-sm font-semibold hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
+            >
+              {c}
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+        <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.whyTitle}</h2>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          <WhyCard title={t.why1} text={t.why1Text} />
+          <WhyCard title={t.why2} text={t.why2Text} />
+          <WhyCard title={t.why3} text={t.why3Text} />
+        </div>
+      </section>
+    </>
   );
 }
 
-/* Slim, quiet trust strip — one row, small icons, no cards. */
-function TrustStrip({ t }: { t: Record<string, string> }) {
-  const items = [
-    { icon: Banknote, label: t.trustCod },
-    { icon: Truck, label: t.trustDelivery },
-    { icon: ShieldCheck, label: t.trustFabric },
-  ];
+function WhyCard({ title, text }: { title: string; text: string }) {
   return (
-    <div className="border-b border-[#dfe3e8] bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
-      <div className="mx-auto flex max-w-[1060px] flex-wrap items-center justify-center gap-x-8 gap-y-1 px-4 py-3 sm:justify-between sm:px-6">
-        {items.map((item) => (
-          <span key={item.label} className="inline-flex items-center gap-2 text-xs font-semibold text-[#3d444a] dark:text-[#c9cdc4]">
-            <item.icon size={15} className="text-[#056dc4] dark:text-[#0c96fe]" />
-            {item.label}
-          </span>
-        ))}
-      </div>
+    <div className="rounded-2xl border border-line bg-white p-6 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+      <span className="inline-grid h-10 w-10 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
+        <Check size={20} />
+      </span>
+      <h3 className="mt-4 text-lg font-bold text-pine dark:text-[#f0f2ed]">{title}</h3>
+      <p className="mt-2 text-sm leading-relaxed text-muted dark:text-[#9aa0a6]">{text}</p>
     </div>
   );
 }
 
-/* ---------------- Featured — original ProductCard style ---------------- */
+/* ---------------- Product card / Shop ---------------- */
 
-function Featured({ t, lang }: { t: Record<string, string>; lang: Lang }) {
-  return (
-    <section className="mx-auto max-w-[1060px] px-4 py-6 sm:px-6 md:py-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#ea580c] dark:text-[#f97316]">{t.only5}</p>
-          <h2 className="mt-2 font-display text-3xl font-medium text-[#161a1d] dark:text-[#f0f2ed] sm:text-4xl">
-            {t.featured}
-          </h2>
-          <p className="mt-2 text-sm text-[#636b73] dark:text-[#9aa0a6]">{t.featuredSub}</p>
-        </div>
-        <a
-          href={vercelShop}
-          className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[#056dc4] dark:text-[#0c96fe]"
-        >
-          {t.viewAll5} <ChevronRight size={18} />
+/** Discount math — ONLY when a real compare-at price exists. No product
+    has one today, so no badge / Save tag / % off is ever shown. */
+function discountOf(p: Product): { pct: number; save: number } | null {
+  if (!p.compareAt || p.compareAt <= p.price) return null;
+  return {
+    pct: Math.round((1 - p.price / p.compareAt) * 100),
+    save: p.compareAt - p.price,
+  };
+}
+
+function ProductCard({
+  t,
+  lang,
+  product,
+  onAdd,
+  added,
+  badge,
+  layout,
+  site,
+}: {
+  t: Record<string, string>;
+  lang: Lang;
+  product: Product;
+  onAdd: (p: Product) => void;
+  added: boolean;
+  badge?: string;
+  layout: 'home' | 'shop';
+  site: SiteSettings;
+}) {
+  const disc = discountOf(product);
+  // "Free Delivery" tag — only when this product alone reaches the
+  // free-delivery threshold (subtotal-based; 4 of the 5 do today).
+  const freeDeliveryTag = product.price >= site.freeDeliveryMin;
+
+  if (layout === 'shop') {
+    // FabriLife category-page card: discount badge top-left (only with a
+    // real compare-at price), Free Delivery tag bottom-left on the image,
+    // name, green Save tag (only with compare-at), price + strikethrough
+    // + % off (only with compare-at), round cart button bottom-right.
+    // Product photos are NEVER cropped: object-contain.
+    return (
+      <article className="overflow-hidden rounded-xl border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
+        <a href={`#/product/${product.slug}`} className="relative block bg-stone dark:bg-[#26292e]">
+          {disc && (
+            <span className="absolute left-2 top-2 z-10 rounded bg-[#e11d48] px-2 py-0.5 text-[11px] font-bold text-white">
+              -{disc.pct}%
+            </span>
+          )}
+          <img
+            src={product.image}
+            alt={product.name}
+            className="aspect-square w-full object-contain"
+            loading="lazy"
+          />
+          {freeDeliveryTag && (
+            <span className="absolute bottom-2 left-2 z-10 inline-flex items-center gap-1 rounded bg-[#059669] px-2 py-0.5 text-[11px] font-semibold text-white">
+              <Truck size={11} /> {t.freeDeliveryTag}
+            </span>
+          )}
         </a>
+        <div className="p-3">
+          <a href={`#/product/${product.slug}`}>
+            <h3 className="text-sm font-semibold leading-snug text-pine dark:text-[#f0f2ed]">
+              {lang === 'bn' ? product.nameBn : product.name}
+            </h3>
+          </a>
+          {disc && (
+            <span className="mt-1.5 inline-block rounded bg-[#dcfce7] px-2 py-0.5 text-[11px] font-bold text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
+              {t.saveTag} {formatTaka(disc.save)}
+            </span>
+          )}
+          <div className="mt-2 flex items-end justify-between gap-2">
+            <p className="taka text-base font-bold text-pine dark:text-[#f0f2ed]">
+              {formatTaka(product.price)}
+              {disc && (
+                <>
+                  {' '}
+                  <span className="text-xs font-medium text-muted line-through dark:text-[#9aa0a6]">
+                    {formatTaka(product.compareAt!)}
+                  </span>{' '}
+                  <span className="text-xs font-semibold text-[#e11d48]">-{disc.pct}%</span>
+                </>
+              )}
+            </p>
+            <button
+              onClick={() => onAdd(product)}
+              aria-label={t.addToCart}
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white ${
+                added ? 'bg-[#059669]' : 'bg-ink hover:bg-pine dark:bg-[#f0f2ed] dark:text-[#161a1d] dark:hover:bg-white'
+              }`}
+            >
+              {added ? <Check size={17} /> : <ShoppingBag size={17} />}
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  // Home card — original layout, only object-contain + dark colours.
+  return (
+    <article className="relative overflow-hidden rounded-2xl border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
+      {badge && (
+        <span className="absolute left-3 top-3 z-10 rounded-full bg-accent px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white shadow">
+          {badge}
+        </span>
+      )}
+      <a href={`#/product/${product.slug}`} className="block bg-stone dark:bg-[#26292e]">
+        <img
+          src={product.image}
+          alt={product.name}
+          className="aspect-square w-full object-contain"
+          loading="lazy"
+        />
+      </a>
+      <div className="p-4">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-royal dark:text-[#0c96fe]">{product.category}</p>
+        <a href={`#/product/${product.slug}`}>
+          {/* Compact card text (Jaber, 2026-11-29 — FabriLife scale):
+              small name, modest bold price. No Save tag / % off here:
+              the shop has no real compare-at prices, so nothing is shown. */}
+          <h3 className="mt-1 text-sm font-semibold leading-snug text-pine dark:text-[#f0f2ed]">
+            {lang === 'bn' ? product.nameBn : product.name}
+          </h3>
+        </a>
+        <p className="mt-1 text-xs text-muted dark:text-[#9aa0a6]">{product.fabric}</p>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p className="taka text-sm font-bold text-accent-deep">{formatTaka(product.price)}</p>
+          <span className="rounded-full bg-stone px-2.5 py-1 text-[11px] font-semibold text-ink-soft dark:bg-[#26292e] dark:text-[#c9cdc4]">
+            {product.sizes.join(' · ')}
+          </span>
+        </div>
+        <div className="mt-4 flex gap-2">
+          <button
+            onClick={() => onAdd(product)}
+            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-accent px-3 text-sm font-semibold text-white hover:bg-accent-deep"
+          >
+            {added ? <Check size={16} /> : <ShoppingBag size={16} />}
+            {added ? (lang === 'bn' ? 'যোগ হয়েছে' : 'Added') : t.addToCart}
+          </button>
+          <a
+            href={`#/product/${product.slug}`}
+            className="inline-flex min-h-11 items-center rounded-full border border-line px-4 text-sm font-semibold dark:border-[#2e3237]"
+          >
+            {t.viewProduct}
+          </a>
+        </div>
       </div>
-      {/* Small featured row: 3 products, exactly like the original cards.
-          Each card opens its product page on Vercel. */}
-      <div className="mt-8 grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-3">
-        {PRODUCTS.slice(0, 3).map((p) => (
-          <ProductCard key={p.id} lang={lang} product={p} />
-        ))}
+    </article>
+  );
+}
+
+const AUDIENCE_PILLS: { key: '' | Audience; labelKey: string }[] = [
+  { key: '', labelKey: 'allAudiences' },
+  { key: 'men', labelKey: 'audMen' },
+  { key: 'women', labelKey: 'audWomen' },
+  { key: 'teens', labelKey: 'audTeens' },
+  { key: 'kids', labelKey: 'audKids' },
+];
+
+/** Does a product belong to a top audience? Teens matches teens /
+    teens-boys / teens-girls; Kids matches kids / kids-boys / kids-girls.
+    Teens is SEPARATE from Kids, never nested inside it. */
+function matchesAudience(p: Product, aud: '' | Audience): boolean {
+  if (!aud) return true;
+  if (!p.audience) return false;
+  if (aud === 'teens') return p.audience === 'teens' || p.audience === 'teens-boys' || p.audience === 'teens-girls';
+  if (aud === 'kids') return p.audience === 'kids' || p.audience === 'kids-boys' || p.audience === 'kids-girls';
+  return p.audience === aud;
+}
+
+function Shop({
+  t,
+  lang,
+  onAdd,
+  added,
+  site,
+  initialCategory,
+  initialAudience,
+}: {
+  t: Record<string, string>;
+  lang: Lang;
+  onAdd: (p: Product) => void;
+  added: string;
+  site: SiteSettings;
+  initialCategory?: string;
+  initialAudience?: string;
+}) {
+  const [cat, setCat] = useState(initialCategory ?? 'all');
+  const [aud, setAud] = useState<'' | Audience>(
+    initialAudience === 'men' || initialAudience === 'women' || initialAudience === 'teens' || initialAudience === 'kids'
+      ? initialAudience
+      : '',
+  );
+  const [query, setQuery] = useState('');
+  const [offer, setOffer] = useState<'all' | 'new' | 'freedelivery'>('all');
+
+  // A new deep link (#/shop/category/… or #/shop/audience/…) remounts the
+  // Shop (key in App), so the initial values above are enough.
+  const audLabelKey =
+    aud === 'men' ? 'audMen' : aud === 'women' ? 'audWomen' : aud === 'teens' ? 'audTeens' : aud === 'kids' ? 'audKids' : '';
+  const activeLabel = cat !== 'all' ? cat : audLabelKey ? t[audLabelKey] : null;
+
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return PRODUCTS.filter((p) => {
+      if (cat !== 'all' && p.category !== cat) return false;
+      if (!matchesAudience(p, aud)) return false;
+      if (offer === 'new' && !p.isNew) return false;
+      if (offer === 'freedelivery' && p.price < site.freeDeliveryMin) return false;
+      if (q && !(p.name.toLowerCase().includes(q) || p.nameBn.includes(query.trim()) || p.category.toLowerCase().includes(q))) return false;
+      return true;
+    });
+  }, [cat, aud, query, offer, site.freeDeliveryMin]);
+
+  const hasFilter = cat !== 'all' || aud !== '' || offer !== 'all' || query.trim() !== '';
+  const clearAll = () => {
+    setCat('all');
+    setAud('');
+    setQuery('');
+    setOffer('all');
+  };
+
+  return (
+    <section className="mx-auto max-w-7xl px-4 py-6 sm:px-6 md:py-8">
+      {/* Breadcrumb */}
+      <nav className="flex flex-wrap items-center gap-1.5 text-sm text-muted dark:text-[#9aa0a6]" aria-label="Breadcrumb">
+        <a href={GATEWAY_URL} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
+        <ChevronRight size={14} />
+        <a href="#/shop" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.breadcrumbShop}</a>
+        {activeLabel && (
+          <>
+            <ChevronRight size={14} />
+            <span className="font-semibold text-pine dark:text-[#f0f2ed]">{activeLabel}</span>
+          </>
+        )}
+        {hasFilter && (
+          <button onClick={clearAll} className="ml-2 font-semibold text-royal underline dark:text-[#0c96fe]">
+            {t.clearFilters}
+          </button>
+        )}
+      </nav>
+
+      <div className="mt-4 flex gap-6 lg:gap-8">
+        {/* Left sidebar — Special Offers + Categories with real counts */}
+        <aside className="hidden w-52 shrink-0 md:block">
+          <h2 className="text-sm font-bold text-[#e11d48]">{t.specialOffers}</h2>
+          <ul className="mt-2 space-y-1 text-sm">
+            <li>
+              <button
+                onClick={() => setOffer('new')}
+                className={`w-full rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${offer === 'new' ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
+              >
+                {t.newArrivals}
+              </button>
+            </li>
+            <li>
+              <button
+                onClick={() => setOffer('freedelivery')}
+                className={`w-full rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${offer === 'freedelivery' ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
+              >
+                {t.freeDeliveryOffer} · {formatTaka(site.freeDeliveryMin)}+
+              </button>
+            </li>
+            <li>
+              <button
+                onClick={() => setOffer('all')}
+                className={`w-full rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${offer === 'all' ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
+              >
+                {t.allProducts}
+              </button>
+            </li>
+          </ul>
+          <h2 className="mt-6 border-t border-line pt-4 text-sm font-bold dark:border-[#2e3237]">{t.categories}</h2>
+          <ul className="mt-2 space-y-1 text-sm">
+            <li>
+              <button
+                onClick={() => setCat('all')}
+                className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${cat === 'all' ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
+              >
+                <span>{t.allProducts}</span>
+                <span className="text-xs text-muted dark:text-[#9aa0a6]">{PRODUCTS.length}</span>
+              </button>
+            </li>
+            {CATEGORIES.map((c) => {
+              const n = PRODUCTS.filter((p) => p.category === c).length;
+              return (
+                <li key={c}>
+                  <button
+                    onClick={() => setCat(c)}
+                    className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${cat === c ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
+                  >
+                    <span>{c}</span>
+                    <span className="text-xs text-muted dark:text-[#9aa0a6]">{n}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </aside>
+
+        {/* Main column */}
+        <div className="min-w-0 flex-1">
+          {/* Search bar */}
+          <div className="relative">
+            <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted dark:text-[#9aa0a6]" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.searchPlaceholder}
+              aria-label={t.searchPlaceholder}
+              className="min-h-12 w-full rounded-lg border border-line bg-white pl-10 pr-4 text-sm outline-none focus:border-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:focus:border-[#0c96fe]"
+            />
+          </div>
+
+          {/* Audience filter pills — Men / Women / Teens / Kids (separate). */}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {AUDIENCE_PILLS.map(({ key, labelKey }) => (
+              <button
+                key={key || 'all'}
+                onClick={() => setAud(key)}
+                className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
+                  aud === key
+                    ? 'bg-royal text-white'
+                    : 'border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                }`}
+              >
+                {t[labelKey]}
+              </button>
+            ))}
+          </div>
+
+          {/* Category chips row with counts */}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              onClick={() => setCat('all')}
+              className={`min-h-9 rounded-full px-3.5 text-xs font-semibold ${cat === 'all' ? 'bg-pine text-white dark:bg-[#f0f2ed] dark:text-[#161a1d]' : 'border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
+            >
+              {t.allProducts} · {PRODUCTS.length}
+            </button>
+            {CATEGORIES.map((c) => {
+              const n = PRODUCTS.filter((p) => p.category === c).length;
+              return (
+                <button
+                  key={c}
+                  onClick={() => setCat(c)}
+                  className={`min-h-9 rounded-full px-3.5 text-xs font-semibold ${cat === c ? 'bg-pine text-white dark:bg-[#f0f2ed] dark:text-[#161a1d]' : 'border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
+                >
+                  {c} · {n}
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="mt-5 text-sm text-muted dark:text-[#9aa0a6]">
+            {list.length} {t.showingCount}
+            {activeLabel ? ` — ${activeLabel}` : ''}
+          </p>
+
+          {list.length === 0 ? (
+            <div className="mt-6 rounded-2xl border border-line bg-white px-6 py-14 text-center dark:border-[#2e3237] dark:bg-[#1d1f24]">
+              <p className="text-lg font-semibold">
+                {query.trim() ? t.emptySearch : t.emptyCategory}
+              </p>
+              <p className="mt-2 text-sm text-muted dark:text-[#9aa0a6]">
+                {query.trim() ? t.emptySearchSub : t.emptyCategorySub}
+              </p>
+              <button
+                onClick={clearAll}
+                className="mt-6 inline-flex min-h-11 items-center rounded-full bg-royal px-6 text-sm font-semibold text-white"
+              >
+                {t.allProducts}
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+              {list.map((p) => (
+                <ProductCard key={p.id} t={t} lang={lang} product={p} onAdd={onAdd} added={added === p.slug} layout="shop" site={site} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
 }
 
-/* Original ProductCard: white rounded-md border, square image, name +
-   price only, whole card is a link. Hover border in Jaber's royal blue
-   (the original used teal #03E6D5; Jaber ruled out teal). */
-function ProductCard({ lang, product }: { lang: Lang; product: Product }) {
+/* ---------------- Product detail ---------------- */
+
+function ProductDetail({
+  t,
+  lang,
+  product,
+  onAdd,
+  onBuyNow,
+  site,
+}: {
+  t: Record<string, string>;
+  lang: Lang;
+  product: Product;
+  onAdd: (p: Product, color: ProductColor, size: string, qty: number) => void;
+  onBuyNow: (p: Product, color: ProductColor, size: string, qty: number) => void;
+  site: SiteSettings;
+}) {
+  const [color, setColor] = useState(product.colors[0]);
+  const [size, setSize] = useState(product.sizes[0]);
+  const [qty, setQtyState] = useState(1);
+  const [img, setImg] = useState(product.image);
+  const [added, setAdded] = useState(false);
+
+  useEffect(() => {
+    setColor(product.colors[0]);
+    setSize(product.sizes[0]);
+    setImg(product.image);
+    setQtyState(1);
+  }, [product]);
+
+  // NO WhatsApp ordering anywhere — ordering is website-only, via the
+  // own checkout. The old green waSingle button is gone.
+  const disc = discountOf(product);
+
   return (
-    <a
-      href={vercelProduct(product.slug)}
-      className="group block transition-transform duration-200 hover:-translate-y-0.5"
-    >
-      <div className="overflow-hidden rounded-md border border-[#dfe3e8] bg-[#ffffff] transition-colors duration-200 group-hover:border-[#0c63e5] dark:border-[#2e3237] dark:bg-[#1d1f24] dark:group-hover:border-[#0c96fe]">
-        <img
-          src={product.image}
-          alt={lang === 'bn' ? product.nameBn : product.name}
-          loading="lazy"
-          decoding="async"
-          className="aspect-square w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-        />
-      </div>
-      <div className="mt-3 flex flex-col gap-1">
-        <h3 className="truncate text-sm font-medium text-[#161a1d] transition-colors group-hover:text-[#056dc4] dark:text-[#f0f2ed] dark:group-hover:text-[#0c96fe]">
-          {lang === 'bn' ? product.nameBn : product.name}
-        </h3>
-        <div className="flex items-baseline gap-2 text-sm tabular-nums">
-          <span className="font-mono text-[#3d444a] dark:text-[#c9cdc4]">{formatTaka(product.price)}</span>
+    <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 md:py-12">
+      <button onClick={() => go('shop')} className="inline-flex min-h-11 items-center gap-1 font-semibold text-pine dark:text-[#f0f2ed]">
+        ← {t.backToShop}
+      </button>
+      <div className="mt-4 grid gap-8 md:grid-cols-2">
+        <div>
+          <div className="overflow-hidden rounded-2xl bg-stone dark:bg-[#26292e]">
+            <img src={img} alt={product.name} className="aspect-square w-full object-contain" />
+          </div>
+          <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+            {product.gallery.map((g, i) => (
+              <button
+                key={i}
+                onClick={() => setImg(g)}
+                className={`h-20 w-20 shrink-0 overflow-hidden rounded-lg border-2 bg-stone dark:bg-[#26292e] ${img === g ? 'border-royal' : 'border-line dark:border-[#2e3237]'}`}
+              >
+                <img src={g} alt="" className="h-full w-full object-contain" />
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-royal dark:text-[#0c96fe]">{product.category}</p>
+          <h1 className="font-display mt-2 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">
+            {lang === 'bn' ? product.nameBn : product.name}
+          </h1>
+          <p className="taka mt-3 text-2xl font-bold text-accent-deep">
+            {formatTaka(product.price)}
+            {disc && (
+              <>
+                {' '}
+                <span className="text-base font-medium text-muted line-through dark:text-[#9aa0a6]">
+                  {formatTaka(product.compareAt!)}
+                </span>{' '}
+                <span className="text-base font-semibold text-[#e11d48]">-{disc.pct}%</span>
+              </>
+            )}
+          </p>
+          {disc && (
+            <span className="mt-2 inline-block rounded bg-[#dcfce7] px-2 py-0.5 text-xs font-bold text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
+              {t.saveTag} {formatTaka(disc.save)}
+            </span>
+          )}
+          <p className="mt-4 leading-relaxed text-ink-soft dark:text-[#c9cdc4]">
+            {lang === 'bn' ? product.detailBn : product.detail}
+          </p>
+          <p className="mt-3 text-sm">
+            <span className="font-semibold">{t.fabric}: </span>
+            {lang === 'bn' ? product.fabricBn : product.fabric}
+          </p>
+
+          <div className="mt-6">
+            <p className="text-sm font-semibold">{t.color}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {product.colors.map((c) => (
+                <button
+                  key={c.name}
+                  onClick={() => {
+                    setColor(c);
+                    setImg(c.image);
+                  }}
+                  className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${
+                    color.name === c.name
+                      ? 'border-royal bg-royal-soft text-pine dark:border-[#0c96fe] dark:bg-[#0c63e5]/20 dark:text-[#f0f2ed]'
+                      : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                  }`}
+                >
+                  {lang === 'bn' ? c.nameBn : c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <p className="text-sm font-semibold">{t.size}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {product.sizes.map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setSize(s)}
+                  className={`min-h-11 min-w-12 rounded-full border px-4 text-sm font-semibold ${
+                    size === s
+                      ? 'border-royal bg-royal-soft text-pine dark:border-[#0c96fe] dark:bg-[#0c63e5]/20 dark:text-[#f0f2ed]'
+                      : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                  }`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-5 flex items-center gap-3">
+            <span className="text-sm font-semibold">{t.quantity}</span>
+            <div className="flex items-center rounded-full border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
+              <button
+                onClick={() => setQtyState(Math.max(1, qty - 1))}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center"
+                aria-label="Decrease"
+              >
+                <Minus size={16} />
+              </button>
+              <span className="w-8 text-center font-bold">{qty}</span>
+              <button
+                onClick={() => setQtyState(qty + 1)}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center"
+                aria-label="Increase"
+              >
+                <Plus size={16} />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <button
+              onClick={() => {
+                onAdd(product, color, size, qty);
+                setAdded(true);
+                setTimeout(() => setAdded(false), 1600);
+              }}
+              className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-accent px-6 font-semibold text-white hover:bg-accent-deep"
+            >
+              {added ? <Check size={18} /> : <ShoppingBag size={18} />}
+              {added ? (lang === 'bn' ? 'কার্টে যোগ হয়েছে' : 'Added to cart') : t.addToCart}
+            </button>
+            <button
+              onClick={() => onBuyNow(product, color, size, qty)}
+              className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-royal px-6 font-semibold text-white hover:bg-royal-deep"
+            >
+              {t.buyNow}
+            </button>
+          </div>
+          <p className="mt-4 text-sm text-muted dark:text-[#9aa0a6]">
+            {t.delivery}: {lang === 'bn'
+              ? `ঢাকার ভেতরে ${formatTaka(site.deliveryChargeInside)}, বাইরে ${formatTaka(site.deliveryChargeOutside)}`
+              : `${formatTaka(site.deliveryChargeInside)} inside Dhaka, ${formatTaka(site.deliveryChargeOutside)} outside`}
+            {' · '}
+            {formatTaka(site.freeDeliveryMin)}+ {t.freeDeliveryTag} · {t.cod}
+          </p>
         </div>
       </div>
-    </a>
+
+      <div className="mt-12">
+        <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.featured}</h2>
+        <div className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {PRODUCTS.filter((p) => p.id !== product.id)
+            .slice(0, 4)
+            .map((p) => (
+              <ProductCard
+                key={p.id}
+                t={t}
+                lang={lang}
+                product={p}
+                onAdd={(pp) => onAdd(pp, pp.colors[0], pp.sizes[0], 1)}
+                added={false}
+                layout="shop"
+                site={site}
+              />
+            ))}
+        </div>
+      </div>
+    </section>
   );
 }
 
-/* ---------------- Footer — original Footer, slimmed ---------------- */
+/* ---------------- How to order / Contact ---------------- */
+
+function HowToOrder({ t }: { t: Record<string, string> }) {
+  const steps = [
+    { n: '১', en: '1', title: t.step1, text: t.step1Text },
+    { n: '২', en: '2', title: t.step2, text: t.step2Text },
+    { n: '৩', en: '3', title: t.step3, text: t.step3Text },
+  ];
+  return (
+    <section id="how" className="bg-pine py-12 text-white md:py-16">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <h2 className="font-display text-3xl font-semibold">{t.howTitle}</h2>
+        <div className="mt-8 grid gap-4 md:grid-cols-3">
+          {steps.map((s) => (
+            <div key={s.en} className="rounded-2xl border border-white/15 bg-white/5 p-6">
+              <span className="font-display text-4xl text-accent-light">{s.n}</span>
+              <h3 className="mt-3 text-lg font-bold">{s.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-white/75">{s.text}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ContactSection({ t, lang, site }: { t: Record<string, string>; lang: Lang; site: SiteSettings }) {
+  return (
+    <section id="contact" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
+      <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.contactTitle}</h2>
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <a href={`tel:${site.contactPhone.replace(/\s+/g, '')}`} className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+          <Phone size={20} className="text-royal dark:text-[#0c96fe]" />
+          <p className="mt-3 font-semibold">{t.callUs}</p>
+          <p className="taka mt-1 text-lg font-bold">{site.contactPhone}</p>
+        </a>
+        <a href={`mailto:${site.contactEmail}`} className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+          <Mail size={20} className="text-royal dark:text-[#0c96fe]" />
+          <p className="mt-3 font-semibold">{t.emailUs}</p>
+          <p className="mt-1 break-all font-bold">{site.contactEmail}</p>
+        </a>
+        <a href={site.facebookUrl} target="_blank" rel="noreferrer" className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+          <Facebook size={20} className="text-royal dark:text-[#0c96fe]" />
+          <p className="mt-3 font-semibold">{t.facebook}</p>
+          <p className="mt-1 font-bold">facebook.com/neylilife</p>
+        </a>
+        <div className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+          <Truck size={20} className="text-royal dark:text-[#0c96fe]" />
+          <p className="mt-3 font-semibold">{lang === 'bn' ? 'ঠিকানা' : 'Address'}</p>
+          <p className="mt-1 font-bold">{site.shopAddress}</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------- Footer (mirrors the gateway footer) ---------------- */
+
+/* WhatsApp icon — Jaber 2026-11-29 ~17:10: the footer WhatsApp icon must
+   be EXACTLY WhatsApp's shape (speech bubble + phone handset + tail)
+   but OUTLINE ONLY, matching the Mail/Phone lucide outline icons
+   (same h-4 w-4 size, same stroke width, same colour). No filled
+   WhatsApp logo, no green fill, no generic MessageCircle bubble.
+   Verbatim copy of the SVG already applied to the gateway footer
+   (fixed/src/App.tsx): the canonical WhatsApp mark (simple-icons path)
+   split into two stroked paths — outer bubble contour + handset. Do NOT
+   stroke the full filled path as-is; it would double-stroke the bubble
+   ring. */
+function WhatsAppOutlineIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M20.463 3.488A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" />
+      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347Z" />
+    </svg>
+  );
+}
 
 function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site: SiteSettings }) {
+  // Newsletter subscribe — posts to the REAL Render endpoint
+  // (POST /api/subscribe, subscribers table in the admin DB).
+  // 10s timeout; inline success/error text — NEVER alert().
+  const [subEmail, setSubEmail] = useState('');
+  const [subState, setSubState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
+  const handleSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (subState === 'busy') return;
+    const email = subEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      setSubState('error');
+      return;
+    }
+    setSubState('busy');
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 10000);
+    try {
+      const res = await fetch(`${RENDER_ORIGIN}/api/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, source: 'shop-footer' }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new Error('subscribe_failed');
+      setSubState('done');
+      setSubEmail('');
+    } catch {
+      setSubState('error');
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
   return (
-    <footer id="contact" className="border-t border-[#dfe3e8] bg-[#ffffff] text-[#636b73] dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#9aa0a6]">
-      <div className="mx-auto max-w-[1060px] px-4 py-6 sm:px-6">
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4 lg:items-center">
-          {/* Brand wordmark — same light chip as the header in dark mode. */}
+    <footer id="contact-footer" className="bg-[#1e3a5f] text-[#f0f2ed]">
+      <div className="mx-auto max-w-6xl px-4 pb-6 pt-12 sm:px-6 md:pb-8 md:pt-16">
+        <div className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
+          {/* Col 1: logo + tagline + shop link + customer service */}
           <div>
-            <a href={GATEWAY_URL} className="inline-flex items-center dark:rounded-md dark:bg-[#f4f5f2] dark:px-2 dark:py-1" aria-label="Neyli Life">
-              <img src={WORDMARK} alt="Neyli Life" className="h-7 w-auto" />
+            {/* Footer logo: NO background chip — the dark icon sits
+                directly on the deep-navy footer. */}
+            <a href={GATEWAY_URL} className="inline-flex items-center gap-2.5" aria-label="Neyli Life">
+              <img src="./assets/aistudio/nylilifeicon_for_dark_b_dd328533.svg" alt="Neyli Life" className="h-9 w-9" />
+              <span className="font-display text-2xl font-semibold">
+                Neyli <span className="text-accent-light">Life</span>
+              </span>
             </a>
-            <p className="mt-3 text-xs leading-relaxed">
+            <p className="mt-4 text-sm leading-relaxed text-[#f0f2ed]/70">
               {lang === 'bn' ? site.brandTaglineBn : site.brandTagline}
+            </p>
+            <nav className="mt-5 space-y-2.5">
+              <a href="#/shop" className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+                {t.shop}
+              </a>
+            </nav>
+            <div className="mt-6 space-y-3 border-t border-white/10 pt-6">
+              <h4 className="text-sm font-medium">{t.footerService}</h4>
+              <div className="space-y-2.5 text-sm">
+                <a
+                  href={`tel:${site.contactPhone.replace(/\s+/g, '')}`}
+                  className="flex items-center gap-2 text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]"
+                >
+                  <Phone className="h-4 w-4" />
+                  <span className="font-mono tabular-nums">{site.contactPhone}</span>
+                </a>
+                <a
+                  href={`mailto:${site.contactEmail}`}
+                  className="flex items-center gap-2 text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]"
+                >
+                  <Mail className="h-4 w-4" />
+                  <span>{site.contactEmail}</span>
+                </a>
+                {/* WhatsApp — CONTACT ONLY (Jaber): a help/inquiry link in
+                    Customer Service, never an order button. The number comes
+                    from admin Settings; the prefilled text is a generic
+                    inquiry, never an order. No floating WhatsApp button
+                    anywhere on the shop. */}
+                <a
+                  href={`https://wa.me/${site.whatsappNumber}?text=${encodeURIComponent(
+                    lang === 'bn'
+                      ? 'আসসালামু আলাইকুম, Neyli Life সম্পর্কে জানতে চাই।'
+                      : 'Hello, I would like to know more about Neyli Life.',
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]"
+                >
+                  <WhatsAppOutlineIcon className="h-4 w-4" />
+                  <span>{t.footerWhatsappUs}</span>
+                </a>
+                <p className="text-xs leading-relaxed text-[#f0f2ed]/70">{site.shopAddress}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Col 2: subscribe (real backend) */}
+          <div>
+            <h3 className="text-base font-medium">{t.footerDiscountTitle}</h3>
+            <p className="mt-2 text-sm text-[#f0f2ed]/70">{t.footerDiscountSub}</p>
+            <form onSubmit={handleSubscribe} className="mt-4">
+              <div className="flex flex-col gap-2">
+                <input
+                  type="email"
+                  value={subEmail}
+                  onChange={(e) => {
+                    setSubEmail(e.target.value);
+                    if (subState !== 'idle') setSubState('idle');
+                  }}
+                  placeholder={t.footerSubscribePlaceholder}
+                  aria-label={t.footerSubscribePlaceholder}
+                  disabled={subState === 'busy'}
+                  className="min-w-0 flex-1 rounded-md border border-white/20 bg-transparent px-4 py-2.5 text-sm text-[#f0f2ed] placeholder:text-[#f0f2ed]/50 focus:border-[#f97316] focus:outline-none disabled:opacity-60"
+                  required
+                />
+                <button
+                  type="submit"
+                  disabled={subState === 'busy'}
+                  className="shrink-0 cursor-pointer rounded-md bg-[#ea580c] px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#f97316] disabled:opacity-60"
+                >
+                  {subState === 'busy' ? t.footerSubscribing : t.footerSubscribe}
+                </button>
+              </div>
+              {subState === 'done' && (
+                <p className="mt-2 text-xs font-semibold text-[#4ade80]">{t.footerSubscribeSuccess}</p>
+              )}
+              {subState === 'error' && (
+                <p className="mt-2 text-xs font-semibold text-[#f87171]">{t.footerSubscribeError}</p>
+              )}
+            </form>
+            <p className="mt-5 border-t border-white/10 pt-4 text-xs leading-relaxed text-[#f0f2ed]/60">
+              {t.trustDelivery} ·{' '}
+              {lang === 'bn'
+                ? `${formatTaka(site.freeDeliveryMin)}-র উপরে ফ্রি ডেলিভারি`
+                : `Free delivery over ${formatTaka(site.freeDeliveryMin)}`}
             </p>
           </div>
 
-          {/* Contact — phone number shown as plain text; ordering happens on the full site. */}
-          <div className="space-y-1 text-xs">
-            <a
-              href={`tel:${site.contactPhone.replace(/\s+/g, '')}`}
-              className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[#3d444a] transition-colors hover:text-[#056dc4] dark:text-[#c9cdc4] dark:hover:text-[#0c96fe]"
-            >
-              <Phone className="h-3.5 w-3.5 text-[#056dc4] dark:text-[#0c96fe]" />
-              <span>{site.contactPhone}</span>
-            </a>
-            <div>
+          {/* Col 3: follow us — round icons — + payment methods */}
+          <div>
+            <h3 className="text-base font-medium">{t.footerFollow}</h3>
+            {/* Follow Us — Facebook, Instagram, TikTok, YouTube, X, Threads.
+                The URLs come from admin Settings; TikTok, YouTube, X and
+                Threads show ONLY when a real URL is set — never a guessed
+                handle. Facebook/Instagram fall back to the known profiles. */}
+            <div className="mt-4 flex flex-wrap gap-3">
               <a
-                href={`mailto:${site.contactEmail}`}
-                className="inline-flex items-center gap-1.5 text-[#3d444a] transition-colors hover:text-[#056dc4] dark:text-[#c9cdc4] dark:hover:text-[#0c96fe]"
+                href={site.facebookUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Facebook"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
               >
-                <Mail className="h-3.5 w-3.5 text-[#056dc4] dark:text-[#0c96fe]" />
-                <span>{site.contactEmail}</span>
+                <Facebook className="h-5 w-5 text-[#f0f2ed]/70" />
               </a>
+              <a
+                href={site.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Instagram"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+              >
+                <Instagram className="h-5 w-5 text-[#f0f2ed]/70" />
+              </a>
+              {site.tiktokUrl && (
+                <a
+                  href={site.tiktokUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="TikTok"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+                >
+                  {/* TikTok brand mark (simple-icons path); lucide has no TikTok icon. */}
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="h-5 w-5 text-[#f0f2ed]/70">
+                    <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z" />
+                  </svg>
+                </a>
+              )}
+              {site.youtubeUrl && (
+                <a
+                  href={site.youtubeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="YouTube"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+                >
+                  <Youtube className="h-5 w-5 text-[#f0f2ed]/70" />
+                </a>
+              )}
+              {site.twitterUrl && (
+                <a
+                  href={site.twitterUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="X (Twitter)"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+                >
+                  {/* X brand mark (simple-icons path); lucide has no X logo. */}
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="h-5 w-5 text-[#f0f2ed]/70">
+                    <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
+                  </svg>
+                </a>
+              )}
+              {site.threadsUrl && (
+                <a
+                  href={site.threadsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Threads"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+                >
+                  {/* Threads — lucide AtSign (@); lucide has no Threads mark. */}
+                  <AtSign className="h-5 w-5 text-[#f0f2ed]/70" />
+                </a>
+              )}
             </div>
-            <p className="pt-1 text-[11px]">{site.shopAddress}</p>
+            <p className="mt-4 text-sm leading-relaxed text-[#f0f2ed]/60">{t.footerFollowSub}</p>
+            <div className="mt-6 border-t border-white/10 pt-5">
+              <h4 className="text-sm font-medium">{t.footerPayment}</h4>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {['COD', 'bKash', 'Nagad'].map((m) => (
+                  <span key={m} className="bg-white/10 px-3 py-1.5 text-xs font-semibold text-[#f0f2ed]/70">
+                    {m}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
 
-          {/* Social */}
-          <div className="flex items-center gap-3">
-            <a
-              href={FACEBOOK_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Facebook"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#dfe3e8] bg-[#f8f9f6] text-[#3d444a] transition-colors hover:border-[#0c63e5] hover:bg-[#0c63e5]/10 hover:text-[#056dc4] dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#c9cdc4] dark:hover:border-[#0c96fe] dark:hover:bg-[#0c96fe]/10 dark:hover:text-[#0c96fe]"
-            >
-              <Facebook className="h-4 w-4" />
-            </a>
-            <a
-              href={INSTAGRAM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Instagram"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#dfe3e8] bg-[#f8f9f6] text-[#3d444a] transition-colors hover:border-[#0c63e5] hover:bg-[#0c63e5]/10 hover:text-[#056dc4] dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#c9cdc4] dark:hover:border-[#0c96fe] dark:hover:bg-[#0c96fe]/10 dark:hover:text-[#0c96fe]"
-            >
-              <Instagram className="h-4 w-4" />
-            </a>
-          </div>
-
-          {/* Payment + main-site link */}
-          <div className="text-xs text-[#3d444a] dark:text-[#c9cdc4] lg:text-right">
-            <p className="text-[11px] tabular-nums">{t.cod}</p>
-            <p className="mt-2">
-              <a href={vercelShop} className="font-semibold text-[#056dc4] hover:underline dark:text-[#0c96fe]">
-                {t.mainSite} →
+          {/* Col 4: help — real links only. */}
+          <div>
+            <h3 className="text-base font-medium">{t.footerHelp}</h3>
+            <nav className="mt-4 space-y-2.5">
+              <a href={`${RENDER_ORIGIN}/track-order`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+                {t.footerTrackOrder}
               </a>
+              <a href={`${RENDER_ORIGIN}/policy/shipping`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+                {t.footerShippingPolicy}
+              </a>
+              <a href={`${RENDER_ORIGIN}/policy/returns`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+                {t.footerReturnsPolicy}
+              </a>
+              <a href={`${RENDER_ORIGIN}/policy/privacy`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+                {t.footerPrivacyPolicy}
+              </a>
+              <a href={`${RENDER_ORIGIN}/policy/contact`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+                {t.footerContactUs}
+              </a>
+            </nav>
+            <p className="mt-6 flex items-center gap-2 border-t border-white/10 pt-5 text-xs text-[#f0f2ed]/60">
+              <span className="font-bold text-[#f97316]">✓</span>
+              <span>{t.footerSecurePayment}</span>
+            </p>
+          </div>
+        </div>
+
+        {/* Bottom bar: copyright + language — tight, no big gap below (Jaber) */}
+        <div className="mt-8 border-t border-white/10 pt-4">
+          <div className="flex flex-col items-center justify-between gap-3 md:flex-row">
+            <p className="text-sm text-[#f0f2ed]/60">{t.footerRights}</p>
+            <p className="text-xs text-[#f0f2ed]/60">
+              {t.footerLang}: <span className="text-[#f97316]">{lang === 'bn' ? 'বাংলা' : 'English'}</span>
             </p>
           </div>
         </div>
       </div>
     </footer>
+  );
+}
+
+/* ---------------- Cart drawer ---------------- */
+/* Cart editing only — NO WhatsApp / Messenger ordering. Checkout opens
+   from here as its own view (#/checkout). */
+
+function CartDrawer({
+  open,
+  onClose,
+  t,
+  lang,
+  cart,
+  setQty,
+  subtotal,
+  delivery,
+  setDelivery,
+  deliveryFee,
+  freeDelivery,
+  total,
+  site,
+  onCheckout,
+}: {
+  open: boolean;
+  onClose: () => void;
+  t: Record<string, string>;
+  lang: Lang;
+  cart: CartItem[];
+  setQty: (slug: string, color: string, size: string, qty: number) => void;
+  subtotal: number;
+  delivery: 'inside' | 'outside';
+  setDelivery: (d: 'inside' | 'outside') => void;
+  deliveryFee: number;
+  freeDelivery: boolean;
+  total: number;
+  site: SiteSettings;
+  onCheckout: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50">
+      <button aria-label="Close cart" onClick={onClose} className="absolute inset-0 bg-black/50" />
+      <aside className="absolute right-0 top-0 flex h-full w-full max-w-md flex-col bg-stone shadow-xl dark:bg-[#161a1d]">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4 dark:border-[#2e3237]">
+          <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.yourCart}</h2>
+          <button onClick={onClose} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-stone-dark dark:hover:bg-[#26292e]" aria-label="Close">
+            <X size={22} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          {cart.length === 0 ? (
+            <p className="py-10 text-center text-muted dark:text-[#9aa0a6]">{t.emptyCart}</p>
+          ) : (
+            <ul className="space-y-4">
+              {cart.map((i) => (
+                <li key={i.slug + i.color + i.size} className="flex gap-3 rounded-xl border border-line bg-white p-3 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+                  <img src={i.image} alt={i.name} className="h-20 w-20 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold leading-snug">{lang === 'bn' ? i.nameBn : i.name}</p>
+                    <p className="mt-0.5 text-xs text-muted dark:text-[#9aa0a6]">
+                      {lang === 'bn' ? i.colorBn : i.color} · {i.size}
+                    </p>
+                    <p className="taka mt-1 font-bold">{formatTaka(i.price)}</p>
+                    <div className="mt-2 flex items-center gap-2">
+                      <div className="flex items-center rounded-full border border-line dark:border-[#2e3237]">
+                        <button
+                          onClick={() => setQty(i.slug, i.color, i.size, i.qty - 1)}
+                          className="inline-flex min-h-9 min-w-9 items-center justify-center"
+                          aria-label="Decrease"
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <span className="w-7 text-center text-sm font-bold">{i.qty}</span>
+                        <button
+                          onClick={() => setQty(i.slug, i.color, i.size, i.qty + 1)}
+                          className="inline-flex min-h-9 min-w-9 items-center justify-center"
+                          aria-label="Increase"
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                      <button
+                        onClick={() => setQty(i.slug, i.color, i.size, 0)}
+                        className="inline-flex min-h-9 items-center gap-1 text-xs font-semibold text-red-700 dark:text-red-400"
+                      >
+                        <Trash2 size={14} /> {t.remove}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="taka text-sm font-bold">{formatTaka(i.price * i.qty)}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {cart.length > 0 && (
+          <div className="border-t border-line bg-white px-5 py-4 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+            <p className="text-sm font-semibold">{t.delivery}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                onClick={() => setDelivery('inside')}
+                className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${delivery === 'inside' ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20' : 'border-line dark:border-[#2e3237]'}`}
+              >
+                {t.deliveryInside} — {formatTaka(site.deliveryChargeInside)}
+              </button>
+              <button
+                onClick={() => setDelivery('outside')}
+                className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${delivery === 'outside' ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20' : 'border-line dark:border-[#2e3237]'}`}
+              >
+                {t.deliveryOutside} — {formatTaka(site.deliveryChargeOutside)}
+              </button>
+            </div>
+            {freeDelivery && (
+              <p className="mt-2 text-xs font-semibold text-[#15803d] dark:text-[#86efac]">
+                ✓ {t.freeDeliveryApplied} ({formatTaka(site.freeDeliveryMin)}+)
+              </p>
+            )}
+            <dl className="mt-4 space-y-1.5 text-sm">
+              <div className="flex justify-between">
+                <dt>{t.subtotal}</dt>
+                <dd className="taka font-bold">{formatTaka(subtotal)}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt>{t.delivery}</dt>
+                <dd className="taka font-bold">{freeDelivery ? '৳০' : formatTaka(deliveryFee)}</dd>
+              </div>
+              <div className="flex justify-between border-t border-line pt-2 text-base dark:border-[#2e3237]">
+                <dt className="font-bold">{t.total}</dt>
+                <dd className="taka font-bold text-accent-deep">{formatTaka(total)}</dd>
+              </div>
+            </dl>
+            <button
+              onClick={onCheckout}
+              className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-accent font-semibold text-white hover:bg-accent-deep"
+            >
+              <ShoppingBag size={18} /> {t.checkoutBtn}
+            </button>
+            <p className="mt-3 text-center text-xs text-muted dark:text-[#9aa0a6]">{t.noCard}</p>
+          </div>
+        )}
+        {cart.length === 0 && (
+          <div className="border-t border-line bg-white px-5 py-4 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+            <button
+              onClick={() => {
+                onClose();
+                go('shop');
+              }}
+              className="flex min-h-12 w-full items-center justify-center rounded-full bg-royal font-semibold text-white"
+            >
+              {t.continueShopping}
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+/* ---------------- Own checkout ---------------- */
+// Bengali-first checkout form. Posts ONLY to the website's own API
+// (POST https://nelly-life.onrender.com/api/orders) — never WhatsApp.
+// IDs are resolved at runtime (checkoutApi.ts): if any cart item has no
+// match in the admin, the order is blocked with a clear Bengali message.
+
+function CheckoutView({
+  t,
+  lang,
+  cart,
+  site,
+  delivery,
+  setDelivery,
+  subtotal,
+  deliveryFee,
+  freeDelivery,
+  total,
+  onOrderPlaced,
+}: {
+  t: Record<string, string>;
+  lang: Lang;
+  cart: CartItem[];
+  site: SiteSettings;
+  delivery: 'inside' | 'outside';
+  setDelivery: (d: 'inside' | 'outside') => void;
+  subtotal: number;
+  deliveryFee: number;
+  freeDelivery: boolean;
+  total: number;
+  onOrderPlaced: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [district, setDistrict] = useState('');
+  const [payment, setPayment] = useState<'COD' | 'BKASH' | 'NAGAD'>('COD');
+  const [senderNumber, setSenderNumber] = useState('');
+  const [transactionId, setTransactionId] = useState('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState('');
+  const [missing, setMissing] = useState<MissingItem[]>([]);
+  const [busy, setBusy] = useState<'idle' | 'resolving' | 'placing'>('idle');
+  const [placed, setPlaced] = useState<PlacedOrder | null>(null);
+
+  // The payment number shown comes from admin Settings — and ONLY when it
+  // is a real number. Live settings today hold the "01XXXXXXXXX"
+  // placeholder, so no number is shown until Jaber sets the real one.
+  const payNumber = payment === 'BKASH' ? site.bkashNumber : payment === 'NAGAD' ? site.nagadNumber : '';
+  const payInstructions =
+    payment === 'BKASH' ? site.bkashInstructions : payment === 'NAGAD' ? site.nagadInstructions : '';
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setMissing([]);
+    if (busy !== 'idle') return;
+    if (cart.length === 0) {
+      setError(t.errEmptyCart);
+      return;
+    }
+    if (name.trim().length < 2) {
+      setError(t.errName);
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 8) {
+      setError(t.errPhone);
+      return;
+    }
+    if (address.trim().length < 5) {
+      setError(t.errAddress);
+      return;
+    }
+    if (delivery === 'outside' && !district.trim()) {
+      setError(t.errDistrict);
+      return;
+    }
+    if (payment !== 'COD' && (!senderNumber.trim() || !transactionId.trim())) {
+      setError(t.errPaymentDetails);
+      return;
+    }
+
+    // 1) Resolve admin product/variant IDs at runtime — never fake IDs.
+    setBusy('resolving');
+    const { items, missing: miss } = await resolveCartItems(cart);
+    if (miss.length > 0) {
+      setMissing(miss);
+      setBusy('idle');
+      return;
+    }
+
+    // 2) Place the order on the website's own API.
+    setBusy('placing');
+    try {
+      // The server decides Inside/Outside from the district string, so
+      // send exactly 'Inside Dhaka' or 'Outside Dhaka (<district>)'.
+      const districtValue = delivery === 'inside' ? 'Inside Dhaka' : `Outside Dhaka (${district.trim()})`;
+      const order = await placeOrder({
+        customerName: name.trim(),
+        customerPhone: phone.trim(),
+        deliveryAddress: address.trim(),
+        district: districtValue,
+        paymentMethod: payment,
+        senderNumber: payment === 'COD' ? undefined : senderNumber.trim(),
+        transactionId: payment === 'COD' ? undefined : transactionId.trim(),
+        orderNotes: notes.trim() || undefined,
+        items,
+      });
+      // The confirmation below shows the SERVER's numbers (authoritative);
+      // the shop-side total above is only an estimate while the server
+      // does not apply the free-delivery threshold.
+      setPlaced(order);
+      onOrderPlaced();
+      // Best-effort: fetch the public receipt for the confirmation view.
+      fetchConfirmation(order.orderCode).catch(() => null);
+    } catch (err) {
+      setError(err instanceof Error && err.message !== 'order-failed' ? err.message : t.errOrderFailed);
+    } finally {
+      setBusy('idle');
+    }
+  }
+
+  if (placed) {
+    return (
+      <section className="mx-auto max-w-2xl px-4 py-16 text-center sm:px-6">
+        <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#dcfce7] text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
+          <Check size={32} />
+        </span>
+        <h1 className="font-display mt-5 text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.orderSuccess}</h1>
+        <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.orderSuccessSub}</p>
+        <div className="mx-auto mt-8 max-w-md rounded-2xl border border-line bg-white p-6 text-left dark:border-[#2e3237] dark:bg-[#1d1f24]">
+          <dl className="space-y-2 text-sm">
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted dark:text-[#9aa0a6]">{t.orderCodeLabel}</dt>
+              <dd className="font-mono font-bold">{placed.orderCode}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted dark:text-[#9aa0a6]">{t.subtotal}</dt>
+              <dd className="taka font-bold">{formatTaka(placed.subtotal)}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted dark:text-[#9aa0a6]">{t.deliveryFee}</dt>
+              <dd className="taka font-bold">{formatTaka(placed.deliveryCharge)}</dd>
+            </div>
+            <div className="flex justify-between gap-4 border-t border-line pt-2 text-base dark:border-[#2e3237]">
+              <dt className="font-bold">{t.orderTotalLabel}</dt>
+              <dd className="taka font-bold text-accent-deep">{formatTaka(placed.totalAmount)}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted dark:text-[#9aa0a6]">{t.paymentMethod}</dt>
+              <dd className="font-semibold">{placed.paymentMethod}</dd>
+            </div>
+          </dl>
+          <p className="mt-4 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.trackOrderHint}</p>
+        </div>
+        <button
+          onClick={() => go('shop')}
+          className="mt-8 inline-flex min-h-12 items-center rounded-full bg-royal px-8 font-semibold text-white"
+        >
+          {t.backToShopBtn}
+        </button>
+      </section>
+    );
+  }
+
+  if (cart.length === 0) {
+    return (
+      <section className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
+        <p className="text-lg font-semibold">{t.emptyCart}</p>
+        <button
+          onClick={() => go('shop')}
+          className="mt-6 inline-flex min-h-12 items-center rounded-full bg-royal px-8 font-semibold text-white"
+        >
+          {t.continueShopping}
+        </button>
+      </section>
+    );
+  }
+
+  const inputCls =
+    'min-h-12 w-full rounded-lg border border-line bg-white px-4 text-sm outline-none focus:border-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:focus:border-[#0c96fe]';
+
+  return (
+    <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 md:py-12">
+      <button onClick={() => go('shop')} className="inline-flex min-h-11 items-center gap-1 font-semibold text-pine dark:text-[#f0f2ed]">
+        ← {t.backToShop}
+      </button>
+      <h1 className="font-display mt-3 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">{t.checkoutTitle}</h1>
+      <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.checkoutSub}</p>
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_380px]">
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <div>
+            <label htmlFor="co-name" className="text-sm font-semibold">{t.fullName}</label>
+            <input id="co-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t.fullNamePh} className={`${inputCls} mt-2`} autoComplete="name" />
+          </div>
+          <div>
+            <label htmlFor="co-phone" className="text-sm font-semibold">{t.phone}</label>
+            <input id="co-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={t.phonePh} inputMode="tel" className={`${inputCls} mt-2`} autoComplete="tel" />
+          </div>
+          <div>
+            <label htmlFor="co-address" className="text-sm font-semibold">{t.addressLabel}</label>
+            <textarea id="co-address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t.addressPh} rows={3} className={`${inputCls} mt-2 py-3`} />
+          </div>
+          <div>
+            <p className="text-sm font-semibold">{t.deliveryZone}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDelivery('inside')}
+                className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${delivery === 'inside' ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20' : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
+              >
+                {t.insideDhaka} — {formatTaka(site.deliveryChargeInside)}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDelivery('outside')}
+                className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${delivery === 'outside' ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20' : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
+              >
+                {t.outsideDhaka} — {formatTaka(site.deliveryChargeOutside)}
+              </button>
+            </div>
+          </div>
+          {delivery === 'outside' && (
+            <div>
+              <label htmlFor="co-district" className="text-sm font-semibold">{t.districtLabel}</label>
+              <input id="co-district" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder={t.districtPh} className={`${inputCls} mt-2`} />
+            </div>
+          )}
+          <div>
+            <p className="text-sm font-semibold">{t.paymentMethod}</p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              {(
+                [
+                  { key: 'COD', label: t.payCOD, sub: t.payCODSub },
+                  { key: 'BKASH', label: t.payBkash, sub: '' },
+                  { key: 'NAGAD', label: t.payNagad, sub: '' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setPayment(m.key)}
+                  className={`min-h-12 rounded-xl border px-3 py-2 text-left text-sm font-semibold ${
+                    payment === m.key
+                      ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20'
+                      : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                  }`}
+                >
+                  {m.label}
+                  {m.sub && <span className="mt-0.5 block text-xs font-normal text-muted dark:text-[#9aa0a6]">{m.sub}</span>}
+                </button>
+              ))}
+            </div>
+            {payment !== 'COD' && (
+              <div className="mt-3 rounded-xl border border-line bg-white p-4 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+                {payNumber ? (
+                  <p className="text-sm">
+                    <span className="font-semibold">{payment === 'BKASH' ? 'bKash' : 'Nagad'}: </span>
+                    <span className="taka font-mono font-bold">{payNumber}</span>
+                  </p>
+                ) : (
+                  <p className="text-sm font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.paymentNumberNotSet}</p>
+                )}
+                {payInstructions && <p className="mt-1 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{payInstructions}</p>}
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <label htmlFor="co-sender" className="text-sm font-semibold">{t.senderNumber}</label>
+                    <input id="co-sender" value={senderNumber} onChange={(e) => setSenderNumber(e.target.value)} placeholder={t.senderNumberPh} inputMode="tel" className={`${inputCls} mt-1.5`} />
+                  </div>
+                  <div>
+                    <label htmlFor="co-trx" className="text-sm font-semibold">{t.transactionId}</label>
+                    <input id="co-trx" value={transactionId} onChange={(e) => setTransactionId(e.target.value)} placeholder={t.transactionIdPh} className={`${inputCls} mt-1.5`} />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+          <div>
+            <label htmlFor="co-notes" className="text-sm font-semibold">{t.orderNotes}</label>
+            <textarea id="co-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t.orderNotesPh} rows={2} className={`${inputCls} mt-2 py-3`} />
+          </div>
+
+          {missing.length > 0 && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
+              <p className="font-semibold text-red-800 dark:text-red-300">{t.productNotInAdminTitle}</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-red-700 dark:text-red-200">
+                {missing.map((m) => (
+                  <li key={m.slug}>{lang === 'bn' ? cart.find((c) => c.slug === m.slug)?.nameBn ?? m.name : m.name}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-sm text-red-700 dark:text-red-200">{t.productNotInAdmin}</p>
+            </div>
+          )}
+          {error && (
+            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300" role="alert">
+              {error}
+            </p>
+          )}
+          {busy === 'resolving' && (
+            <p className="text-sm text-muted dark:text-[#9aa0a6]">{t.resolvingProducts} {t.serverWaking}</p>
+          )}
+          <button
+            type="submit"
+            disabled={busy !== 'idle'}
+            className="flex min-h-13 w-full items-center justify-center rounded-full bg-accent px-6 py-3.5 font-semibold text-white hover:bg-accent-deep disabled:opacity-60"
+          >
+            {busy === 'idle' ? `${t.placeOrder} · ${formatTaka(total)}` : busy === 'resolving' ? t.resolvingProducts : t.placingOrder}
+          </button>
+        </form>
+
+        {/* Order summary */}
+        <aside className="h-fit rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24] lg:sticky lg:top-24">
+          <h2 className="font-semibold">{t.orderSummary}</h2>
+          <ul className="mt-4 space-y-3">
+            {cart.map((i) => (
+              <li key={i.slug + i.color + i.size} className="flex items-center gap-3">
+                <img src={i.image} alt={i.name} className="h-14 w-14 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{lang === 'bn' ? i.nameBn : i.name}</p>
+                  <p className="text-xs text-muted dark:text-[#9aa0a6]">
+                    {lang === 'bn' ? i.colorBn : i.color} · {i.size} × {i.qty}
+                  </p>
+                </div>
+                <p className="taka text-sm font-bold">{formatTaka(i.price * i.qty)}</p>
+              </li>
+            ))}
+          </ul>
+          <dl className="mt-5 space-y-1.5 border-t border-line pt-4 text-sm dark:border-[#2e3237]">
+            <div className="flex justify-between">
+              <dt>{t.subtotal}</dt>
+              <dd className="taka font-bold">{formatTaka(subtotal)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt>{t.deliveryFee}</dt>
+              <dd className="taka font-bold">{freeDelivery ? '৳০' : formatTaka(deliveryFee)}</dd>
+            </div>
+            {freeDelivery && (
+              <p className="text-xs font-semibold text-[#15803d] dark:text-[#86efac]">✓ {t.freeDeliveryApplied}</p>
+            )}
+            <div className="flex justify-between border-t border-line pt-2 text-base dark:border-[#2e3237]">
+              <dt className="font-bold">{t.total}</dt>
+              <dd className="taka font-bold text-accent-deep">{formatTaka(total)}</dd>
+            </div>
+          </dl>
+          <p className="mt-3 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.noCard}</p>
+        </aside>
+      </div>
+    </section>
   );
 }
