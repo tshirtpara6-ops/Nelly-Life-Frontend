@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 493.36 538.21">
+  <!-- Generator: Adobe Illustrator 30.4.0, SVG Export Plug-In . SVG Version: 2.1.4 Build 226)  -->
+  <defs>
+    <style>
+      .st0 {
+        fill: #f6571a;
+      }
+
+      .st1 {
+        fill: #f1f2f2;
+      }
+    </style>
+  </defs>
+  <path class="st1" d="M403.65,0H131.86C59.04,0,0,59.04,0,131.86v406.34h134.55V134.55h224.25v223.99h134.55V0h-89.71Z"/>
+  <polygon class="st0" points="358.81 403.65 358.81 403.4 313.96 403.4 313.96 179.41 179.41 179.41 179.41 403.4 179.41 538.21 313.96 538.21 403.65 538.21 493.36 538.21 493.36 403.65 403.65 403.65 358.81 403.65"/>
+</svg>
