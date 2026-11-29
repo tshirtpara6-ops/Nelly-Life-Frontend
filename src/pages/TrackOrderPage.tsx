@@ -27,6 +27,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { Lang } from '../i18n';
+import { CHECKOUT_PHONE_STORAGE_KEY } from '../checkoutApi';
 import { formatTaka } from '../data/products';
 import {
   cancelTrackedOrder,
@@ -50,6 +51,15 @@ const inputCls =
 
 const cardCls =
   'rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6 dark:border-[#2e3237] dark:bg-[#1d1f24]';
+
+/** Bangladeshi mobile: 01[3-9] + 8 digits, with or without the 880
+    country code (8801[3-9]…). The old check ("≥ 8 digits") accepted
+    anything, including short/foreign numbers the server would 404. */
+function isValidBdPhone(raw: string): boolean {
+  const digits = raw.replace(/\D/g, '');
+  const local = digits.startsWith('880') ? digits.slice(3) : digits;
+  return /^01[3-9]\d{8}$/.test(local);
+}
 
 function statusBadgeClass(status: OrderStatus): string {
   switch (status) {
@@ -82,6 +92,10 @@ export function TrackOrderPage({
   const [orderCodeInput, setOrderCodeInput] = useState(initialOrderCode);
   const [phoneInput, setPhoneInput] = useState('');
   const [loading, setLoading] = useState(false);
+  // Render free sleeps — after a few seconds of waiting, show the
+  // "server waking" hint (same pattern as checkout's serverWaking).
+  const [waking, setWaking] = useState(false);
+  const wakingTimerRef = useRef<number | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   const [trackedOrder, setTrackedOrder] = useState<CustomerTrackedOrder | null>(null);
@@ -89,7 +103,11 @@ export function TrackOrderPage({
   const [actionToken, setActionToken] = useState('');
 
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState('');
+  // The selected reason is stored as an INDEX into presetReasons, not
+  // the translated string: after a BN→EN switch the old string matched
+  // no option (blank select) and the "Other" check compared across
+  // languages. An index stays valid in every language.
+  const [selectedPresetIdx, setSelectedPresetIdx] = useState(0);
   const [customReason, setCustomReason] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [cancelling, setCancelling] = useState(false);
@@ -112,10 +130,25 @@ export function TrackOrderPage({
     }
   }, [initialOrderCode]);
 
+  // Prefill the phone from the checkout that just placed this order
+  // (placeOrder stashes it in sessionStorage on success — never in the
+  // URL, since the Track Order button passes only ?code=). Runs once.
   useEffect(() => {
-    if (presetReasons.length > 0) setSelectedPreset(presetReasons[0]);
+    try {
+      const saved = sessionStorage.getItem(CHECKOUT_PHONE_STORAGE_KEY);
+      if (saved && isValidBdPhone(saved)) setPhoneInput(saved);
+    } catch {
+      // storage unavailable — the field just stays empty
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(
+    () => () => {
+      if (wakingTimerRef.current !== null) window.clearTimeout(wakingTimerRef.current);
+    },
+    [],
+  );
 
   const statusLabel = (s: OrderStatus) => t[`track_status_${s}`] || s;
   const stepLabel = (s: OrderStatus) => t[`track_step_${s}`] || s;
@@ -131,18 +164,28 @@ export function TrackOrderPage({
       setErrorMsg(t.track_errMissing);
       return;
     }
-    if (phone.replace(/\D/g, '').length < 8) {
+    if (!isValidBdPhone(phone)) {
       setErrorMsg(t.track_errInvalidPhone);
       return;
     }
 
     setLoading(true);
+    setWaking(false);
+    wakingTimerRef.current = window.setTimeout(() => setWaking(true), 3000);
     try {
       const { order, actionToken: token } = await trackOrderByPhone(code, phone);
       setTrackedOrder(order);
       setActionToken(token);
       setVerifiedPhone(phone);
       setOrderCodeInput(order.orderCode);
+      // The stashed checkout phone has done its job — clear it so a
+      // later lookup for a different order isn't prefilled with a stale
+      // number.
+      try {
+        sessionStorage.removeItem(CHECKOUT_PHONE_STORAGE_KEY);
+      } catch {
+        // storage unavailable — nothing to clear
+      }
     } catch (err) {
       const kind = err instanceof Error ? err.message : 'not-found';
       setErrorMsg(
@@ -155,6 +198,11 @@ export function TrackOrderPage({
               : t.track_errNotFound,
       );
     } finally {
+      if (wakingTimerRef.current !== null) {
+        window.clearTimeout(wakingTimerRef.current);
+        wakingTimerRef.current = null;
+      }
+      setWaking(false);
       setLoading(false);
     }
   };
@@ -164,14 +212,15 @@ export function TrackOrderPage({
     if (!trackedOrder || cancelling) return;
     setCancelError('');
 
-    const isOther = selectedPreset === presetReasons[presetReasons.length - 1];
+    const selectedReason = presetReasons[selectedPresetIdx] ?? '';
+    const isOther = selectedPresetIdx === presetReasons.length - 1;
     const finalReason = customReason.trim()
       ? isOther
         ? customReason.trim()
-        : `${selectedPreset} — ${customReason.trim()}`
+        : `${selectedReason} — ${customReason.trim()}`
       : isOther
         ? ''
-        : selectedPreset;
+        : selectedReason;
 
     if (finalReason.trim().length < 3) {
       setCancelError(t.track_errReasonRequired);
@@ -193,24 +242,46 @@ export function TrackOrderPage({
       setCancelSuccess(t.track_cancelSuccessNotice);
     } catch (err) {
       const kind = err instanceof Error ? err.message : 'network';
+      if (kind === 'session-expired') {
+        // The 15-minute action token is gone: close the modal and return
+        // to the lookup form with the code (and phone) still prefilled,
+        // so the customer just taps verify again — no dead end, no
+        // re-verify path hidden inside a still-open modal.
+        setCancelModalOpen(false);
+        setCancelError('');
+        setCancelSuccess('');
+        setActionToken('');
+        setTrackedOrder(null);
+        setOrderCodeInput(trackedOrder.orderCode);
+        setErrorMsg(t.track_errSessionExpired);
+        return;
+      }
       setCancelError(
         kind === 'rate-limited'
           ? t.track_errRateLimited
-          : kind === 'session-expired'
-            ? t.track_errSessionExpired
-            : kind === 'shipped'
-              ? t.track_shippedBlockedDesc
-              : kind === 'delivered'
-                ? t.track_deliveredBlockedDesc
-                : kind === 'cancelled'
-                  ? t.track_cancelledSummaryTitle
-                  : kind === 'reason-required'
-                    ? t.track_errReasonRequired
-                    : t.track_errNetwork,
+          : kind === 'shipped'
+            ? t.track_shippedBlockedDesc
+            : kind === 'delivered'
+              ? t.track_deliveredBlockedDesc
+              : kind === 'cancelled'
+                ? t.track_errAlreadyCancelled
+                : kind === 'reason-required'
+                  ? t.track_errReasonRequired
+                  : t.track_errNetwork,
       );
       if (kind === 'shipped') {
         setTrackedOrder((prev) =>
           prev ? { ...prev, orderStatus: 'SHIPPED', canCancel: false, cancellationBlockedReason: 'SHIPPED' } : prev,
+        );
+      }
+      if (kind === 'delivered') {
+        setTrackedOrder((prev) =>
+          prev ? { ...prev, orderStatus: 'DELIVERED', canCancel: false, cancellationBlockedReason: 'DELIVERED' } : prev,
+        );
+      }
+      if (kind === 'cancelled') {
+        setTrackedOrder((prev) =>
+          prev ? { ...prev, orderStatus: 'CANCELLED', canCancel: false, cancellationBlockedReason: 'CANCELLED' } : prev,
         );
       }
     } finally {
@@ -308,6 +379,12 @@ export function TrackOrderPage({
                 <span>{loading ? t.track_verifyingBtn : t.track_verifyBtn}</span>
               </button>
             </div>
+
+            {loading && waking && (
+              <p className="text-[11px] leading-relaxed text-muted dark:text-[#9aa0a6]">
+                {t.serverWaking}
+              </p>
+            )}
           </form>
         </section>
       ) : (
@@ -742,12 +819,12 @@ export function TrackOrderPage({
                   {t.track_reasonSelectLabel}
                 </label>
                 <select
-                  value={selectedPreset}
-                  onChange={(e) => setSelectedPreset(e.target.value)}
+                  value={String(selectedPresetIdx)}
+                  onChange={(e) => setSelectedPresetIdx(Number(e.target.value))}
                   className={`${inputCls} h-11`}
                 >
-                  {presetReasons.map((reasonOption) => (
-                    <option key={reasonOption} value={reasonOption}>
+                  {presetReasons.map((reasonOption, idx) => (
+                    <option key={idx} value={idx}>
                       {reasonOption}
                     </option>
                   ))}
