@@ -142,6 +142,15 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  /* Every route change starts at the top of the page. Plain href="#/shop"
+     links never scrolled, so Shop opened at the footer (live check,
+     2026-11-29) — the browser keeps the old scroll position. Anchor
+     scrolls (scrollToSection) never change the hash, so this never
+     fights them. */
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [route]);
+
   useEffect(() => {
     localStorage.setItem('neyli-cart', JSON.stringify(cart));
   }, [cart]);
@@ -1564,10 +1573,16 @@ function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site
               )}
             </form>
             <p className="mt-5 border-t border-white/10 pt-4 text-xs leading-relaxed text-[#f0f2ed]/60">
-              {t.trustDelivery} ·{' '}
-              {lang === 'bn'
-                ? `${formatTaka(site.freeDeliveryMin)}-র উপরে ফ্রি ডেলিভারি`
-                : `Free delivery over ${formatTaka(site.freeDeliveryMin)}`}
+              {/* Each phrase stays whole (live check, 2026-11-29): the line
+                  used to break mid-phrase and leave "ডেলিভারি" alone on
+                  the second line — now it breaks only at the "·". */}
+              <span className="whitespace-nowrap">{t.trustDelivery}</span>
+              {' · '}
+              <span className="whitespace-nowrap">
+                {lang === 'bn'
+                  ? `${formatTaka(site.freeDeliveryMin)}-র উপরে ফ্রি ডেলিভারি`
+                  : `Free delivery over ${formatTaka(site.freeDeliveryMin)}`}
+              </span>
             </p>
           </div>
 
