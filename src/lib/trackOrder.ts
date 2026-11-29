@@ -8,7 +8,8 @@
 // 15-minute action token the track call returns.
 // CORS to Render is live (verified 2026-11-29), so these POSTs reach
 // the admin from the Vercel origin. Render free sleeps, so the calls
-// get a 20s timeout and surface a plain network error on abort.
+// get a 30s timeout (a cold start takes ~25s; checkout uses 30s too)
+// and surface a plain network error on abort.
 
 import { RENDER_ORIGIN } from '../siteSettings';
 
@@ -88,7 +89,7 @@ export interface TrackResult {
   actionToken: string;
 }
 
-const FETCH_TIMEOUT_MS = 20000;
+const FETCH_TIMEOUT_MS = 30000;
 
 async function postJson<T>(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: T }> {
   const ctrl = new AbortController();
@@ -121,8 +122,11 @@ export async function trackOrderByPhone(
   if (!res.ok || !res.data.order) {
     if (res.status === 429 || res.data.code === 'RATE_LIMITED') throw new Error('rate-limited');
     if (res.status === 404 || res.data.code === 'ORDER_NOT_MATCHED') throw new Error('not-found');
-    if (res.data.code === 'VALIDATION_ERROR') throw new Error('validation');
-    throw new Error('not-found');
+    if (res.status === 400 || res.data.code === 'VALIDATION_ERROR') throw new Error('validation');
+    // Anything else — 5xx, an unparseable body, a 200 with no order —
+    // is a server/network problem, NEVER 'not-found': a Render error
+    // must not tell the customer their order doesn't exist.
+    throw new Error('network');
   }
   return { order: res.data.order, actionToken: String(res.data.actionToken || '') };
 }
@@ -150,7 +154,20 @@ export async function cancelTrackedOrder(
   if (!res.ok || !res.data.order) {
     const code = res.data.code || '';
     if (res.status === 429 || code === 'RATE_LIMITED') throw new Error('rate-limited');
-    if (res.status === 401 || code === 'INVALID_TRACKING_TOKEN') throw new Error('session-expired');
+    // 401 (INVALID_TRACKING_TOKEN — bad/expired token), 403
+    // (UNAUTHORIZED — the token doesn't match this order/phone) and 404
+    // (NOT_FOUND — the order is gone) all mean the 15-minute action
+    // token can no longer be used: the customer must verify again.
+    // They must NOT fall through to 'network'.
+    if (
+      res.status === 401 ||
+      res.status === 403 ||
+      res.status === 404 ||
+      code === 'INVALID_TRACKING_TOKEN' ||
+      code === 'UNAUTHORIZED' ||
+      code === 'NOT_FOUND'
+    )
+      throw new Error('session-expired');
     if (code === 'ORDER_ALREADY_SHIPPED') throw new Error('shipped');
     if (code === 'ORDER_ALREADY_DELIVERED') throw new Error('delivered');
     if (code === 'ORDER_ALREADY_CANCELLED') throw new Error('cancelled');
@@ -161,10 +178,16 @@ export async function cancelTrackedOrder(
 }
 
 export function formatTrackDate(rawIso: string, lang: 'bn' | 'en', withTime = true): string {
-  const normalized = rawIso.endsWith('Z') || rawIso.includes('T') ? rawIso : `${rawIso}Z`;
+  // The server stores space-separated UTC timestamps
+  // ("2026-11-29 10:31:00") — normalise to real ISO first ('T' + 'Z':
+  // appending 'Z' to the space form relies on lax browser parsing),
+  // and render explicitly in Asia/Dhaka, never the viewer's locale.
+  const iso = rawIso.trim().replace(' ', 'T');
+  const normalized = /Z$|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`;
   const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return rawIso;
   return d.toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-US', {
+    timeZone: 'Asia/Dhaka',
     dateStyle: 'medium',
     ...(withTime ? { timeStyle: 'short' } : {}),
   });
