@@ -1363,6 +1363,12 @@ function ProductDetail({
   // own checkout. The old green waSingle button is gone.
   const disc = discountOf(product);
   const gallery = product.gallery.length > 0 ? product.gallery : [product.image];
+  // Thumbnail strip — ALWAYS exactly 4 cells (Jaber's approved design,
+  // 2026-11-30): if the product has 4+ photos show the first 4; if fewer,
+  // repeat the available photo(s) to fill 4 cells (1 photo → same photo
+  // 4 times). Each cell maps back to its real image index, so the
+  // "n / total" counter above stays honest (it counts real photos).
+  const thumbs = Array.from({ length: 4 }, (_, i) => gallery[i % gallery.length]);
   const gi = Math.max(0, gallery.indexOf(img));
   const freeShip = product.price >= site.freeDeliveryMin;
   const total = product.price * qty;
@@ -1416,23 +1422,22 @@ function ProductDetail({
               </>
             )}
           </div>
-          {/* Thumbnail strip — restored 2026-11-30 (Jaber-reported
-              regression): the redesign gated this on gallery.length > 1,
-              but her 5 products each have ONE photo, so the strip never
-              rendered. The ORIGINAL showed it whenever there was at
+          {/* Thumbnail strip — ALWAYS exactly 4 cells (Jaber-approved,
+              2026-11-30): the original showed it whenever there was at
               least one photo (source/.../ProductDetailPage.tsx:555:
               selectedColorGallery.length > 0, mt-4 grid grid-cols-4
-              gap-2) — same rule and same 4-column grid restored here.
-              Square photos, object-contain, active ring on the
-              selected one. Arrows + counter above stay gated to 2+
-              photos — they make no sense with one photo. */}
+              gap-2), and with one photo the same photo repeats across
+              all 4 cells. Square photos, object-contain, active ring on
+              the selected photo (all cells showing it ring together).
+              Arrows + counter above stay gated to 2+ photos — they make
+              no sense with one photo. */}
           {gallery.length > 0 && (
             <div className="mt-4 grid grid-cols-4 gap-2">
-              {gallery.map((g, i) => (
+              {thumbs.map((g, i) => (
                 <button
                   key={i}
                   onClick={() => setImg(g)}
-                  aria-label={lang === 'bn' ? `ছবি ${i + 1}` : `Photo ${i + 1}`}
+                  aria-label={lang === 'bn' ? `ছবি ${(i % gallery.length) + 1}` : `Photo ${(i % gallery.length) + 1}`}
                   aria-pressed={img === g}
                   className={`aspect-square w-full overflow-hidden rounded-xl border-2 bg-stone transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-royal dark:bg-[#26292e] ${img === g ? 'border-royal shadow-sm' : 'border-line hover:border-royal/60 dark:border-[#2e3237]'}`}
                 >
