@@ -25,7 +25,9 @@ export type SeoRoute =
   | { view: 'home' }
   | { view: 'shop'; category?: string; audience?: string }
   | { view: 'product'; slug: string }
-  | { view: 'checkout' };
+  | { view: 'checkout' }
+  | { view: 'track-order' }
+  | { view: 'policy'; slug: string };
 
 export interface PageSeo {
   title: string;
@@ -46,11 +48,11 @@ export interface PageSeo {
 const HOME_STATIC: PageSeo = {
   title: 'Neyli Life — Refined Everyday Wardrobe | ঢাকা',
   description:
-    'Neyli Life — Where luxury meets everyday style, and pure comfort is always in fashion. Heavyweight Supima cotton tees, European linen, Merino knitwear. Cash on Delivery. Order on the website.',
+    'Neyli Life — Where luxury meets everyday style, and pure comfort is always in fashion. Combed cotton tees, linen shirts, polos, chinos and panjabis. Cash on Delivery. Order on the website.',
   robots: 'index, follow',
   ogTitle: 'Neyli Life — Refined Everyday Wardrobe',
   ogDescription:
-    'Where luxury meets everyday style, and pure comfort is always in fashion. Cash on Delivery — order on the website.',
+    'Where luxury meets everyday style, and pure comfort is always in fashion. Combed cotton tees, linen shirts, polos, chinos and panjabis. Cash on Delivery — order on the website.',
   ogType: 'website',
   jsonLd: null, // filled below (org + website graph)
 };
@@ -236,6 +238,40 @@ function checkoutSeo(): PageSeo {
   };
 }
 
+// Track order shows one customer's private order — never indexed.
+function trackOrderSeo(): PageSeo {
+  return {
+    title: `Track Order — ${STORE_NAME}`,
+    description: 'Check your Neyli Life order status with your order code and mobile number.',
+    robots: 'noindex, nofollow',
+    ogTitle: `Track Order — ${STORE_NAME}`,
+    ogDescription: 'Check your Neyli Life order status with your order code and mobile number.',
+    ogType: 'website',
+    jsonLd: null,
+  };
+}
+
+const POLICY_TITLES: Record<string, string> = {
+  shipping: 'Shipping Policy',
+  returns: 'Return & Refund Policy',
+  privacy: 'Privacy & Data Protection Policy',
+  contact: 'Contact Us',
+};
+
+function policySeo(slug: string): PageSeo {
+  const label = POLICY_TITLES[slug] ?? 'Policy';
+  const description = `${label} — ${STORE_NAME}, Dhaka. Cash on delivery across Bangladesh.`;
+  return {
+    title: `${label} — ${STORE_NAME}`,
+    description,
+    robots: 'index, follow',
+    ogTitle: `${label} — ${STORE_NAME}`,
+    ogDescription: description,
+    ogType: 'website',
+    jsonLd: siteGraph(),
+  };
+}
+
 /** SEO for the current route. `product` is the resolved product for a
  * product route (undefined when the slug matches nothing); `visible`
  * is the visible product list (used for a category's first image);
@@ -267,6 +303,8 @@ export function seoForRoute(
     }
     return productSeo(product);
   }
+  if (route.view === 'track-order') return trackOrderSeo();
+  if (route.view === 'policy') return policySeo(route.slug);
   return checkoutSeo();
 }
 
