@@ -10,6 +10,16 @@ export interface ProductColor {
   image: string;
 }
 
+export type Audience =
+  | 'men'
+  | 'women'
+  | 'teens'
+  | 'teens-boys'
+  | 'teens-girls'
+  | 'kids'
+  | 'kids-boys'
+  | 'kids-girls';
+
 export interface Product {
   id: number;
   slug: string;
@@ -18,6 +28,19 @@ export interface Product {
   category: string;
   categoryBn: string;
   price: number;
+  /** Real compare-at price ONLY — none of the 5 products has one today,
+      so no discount badge / Save tag / % off is ever shown. Never invent. */
+  compareAt?: number;
+  /** Section group (gateway mega-menu): topwear / bottomwear / traditional. */
+  group: string;
+  /* Audience taxonomy (gateway mega-menu, Jaber 2026-11-29): which
+     top-level nav audience this product belongs to. Teens is SEPARATE
+     from Kids, never nested inside it. NO product carries an audience
+     yet — an audience filter with no products shows an honest empty
+     state, never invented products. */
+  audience?: Audience;
+  /** New arrival — tee + linen shirt carry the gateway's 'new' badge. */
+  isNew?: boolean;
   fabric: string;
   fabricBn: string;
   detail: string;
@@ -28,8 +51,6 @@ export interface Product {
   sizes: string[];
 }
 
-export const FACEBOOK_URL = 'https://www.facebook.com/neylilife';
-
 export const PRODUCTS: Product[] = [
   {
     id: 1,
@@ -39,6 +60,8 @@ export const PRODUCTS: Product[] = [
     category: 'Essential Tee',
     categoryBn: 'এসেনশিয়াল টি',
     price: 1250,
+    group: 'topwear',
+    isNew: true,
     fabric: '100% Combed Cotton · 180 GSM',
     fabricBn: '১০০% কম্বড কটন · ১৮০ জিএসএম',
     detail:
@@ -58,6 +81,8 @@ export const PRODUCTS: Product[] = [
     category: 'Casual Shirts',
     categoryBn: 'ক্যাজুয়াল শার্ট',
     price: 1850,
+    group: 'topwear',
+    isNew: true,
     fabric: '100% Linen',
     fabricBn: '১০০% লিনেন',
     detail:
@@ -77,6 +102,7 @@ export const PRODUCTS: Product[] = [
     category: 'Knitwear',
     categoryBn: 'নিটওয়্যার',
     price: 1450,
+    group: 'topwear',
     fabric: '100% Pique Cotton · 220 GSM',
     fabricBn: '১০০% পিকে কটন · ২২০ জিএসএম',
     detail:
@@ -96,6 +122,7 @@ export const PRODUCTS: Product[] = [
     category: 'Trousers',
     categoryBn: 'ট্রাউজার',
     price: 1950,
+    group: 'bottomwear',
     fabric: '97% Cotton / 3% Spandex',
     fabricBn: '৯৭% কটন / ৩% স্প্যানডেক্স',
     detail:
@@ -115,6 +142,7 @@ export const PRODUCTS: Product[] = [
     category: 'Panjabi',
     categoryBn: 'পাঞ্জাবি',
     price: 2450,
+    group: 'traditional',
     fabric: '100% Cotton',
     fabricBn: '১০০% কটন',
     detail:
@@ -132,4 +160,8 @@ export const CATEGORIES = [...new Set(PRODUCTS.map((p) => p.category))];
 
 export function formatTaka(n: number): string {
   return '৳' + n.toLocaleString('en-IN');
+}
+
+export function productBySlug(slug: string): Product | undefined {
+  return PRODUCTS.find((p) => p.slug === slug);
 }
