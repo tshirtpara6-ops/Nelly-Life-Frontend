@@ -39,6 +39,8 @@ import {
 } from './siteSettings';
 import { useTheme } from './useTheme';
 import { applyPageSeo, seoForRoute } from './lib/seo';
+import { TrackOrderPage } from './pages/TrackOrderPage';
+import { PolicyPage } from './pages/PolicyPage';
 import {
   fetchConfirmation,
   placeOrder,
@@ -63,15 +65,20 @@ type Route =
   | { view: 'home' }
   | { view: 'shop'; category?: string; audience?: string }
   | { view: 'product'; slug: string }
-  | { view: 'checkout' };
+  | { view: 'checkout' }
+  | { view: 'track-order'; code?: string }
+  | { view: 'policy'; slug: string };
 
 // Gateway mega-menu links (fixed/src/App.tsx) — matched exactly:
 //   category: `${VERCEL_URL}#/shop/category/${encodeURIComponent(p.category)}`
 //   audience: `${VERCEL_URL}#/shop/audience/${aud}`  (aud = men/women/teens/kids)
 // decodeURIComponent reverses the category encoding here.
+// Track order also accepts a code: #/track-order?code=NL-1001 — the
+// order-confirmation screen links straight into it, pre-filled.
 function parseHash(): Route {
-  const h = window.location.hash.replace(/^#\/?/, '');
-  const parts = h.split('/').filter(Boolean);
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  const [pathPart, queryPart] = raw.split('?');
+  const parts = pathPart.split('/').filter(Boolean);
   if (parts[0] === 'shop') {
     if (parts[1] === 'category' && parts[2]) {
       try {
@@ -87,6 +94,11 @@ function parseHash(): Route {
   }
   if (parts[0] === 'product' && parts[1]) return { view: 'product', slug: parts[1] };
   if (parts[0] === 'checkout') return { view: 'checkout' };
+  if (parts[0] === 'track-order') {
+    const code = new URLSearchParams(queryPart || '').get('code') || '';
+    return { view: 'track-order', code: code || undefined };
+  }
+  if (parts[0] === 'policy' && parts[1]) return { view: 'policy', slug: parts[1] };
   return { view: 'home' };
 }
 
@@ -283,6 +295,12 @@ export default function App() {
               {t.backToShop}
             </button>
           </div>
+        )}
+        {route.view === 'track-order' && (
+          <TrackOrderPage t={t} lang={lang} initialOrderCode={route.code ?? ''} />
+        )}
+        {route.view === 'policy' && (
+          <PolicyPage slug={route.slug} t={t} lang={lang} site={site} />
         )}
         {route.view === 'checkout' && (
           <CheckoutView
@@ -1688,23 +1706,26 @@ function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site
             </div>
           </div>
 
-          {/* Col 4: help — real links only. */}
+          {/* Col 4: help — real links only. Track order + policies live
+              on THIS shop now (#/track-order, #/policy/<slug>): the old
+              Render links 302'd to /secure-admin (Render is admin-only),
+              so every footer link landed on staff sign-in. */}
           <div>
             <h3 className="text-base font-medium">{t.footerHelp}</h3>
             <nav className="mt-4 space-y-2.5">
-              <a href={`${RENDER_ORIGIN}/track-order`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+              <a href="#/track-order" className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
                 {t.footerTrackOrder}
               </a>
-              <a href={`${RENDER_ORIGIN}/policy/shipping`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+              <a href="#/policy/shipping" className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
                 {t.footerShippingPolicy}
               </a>
-              <a href={`${RENDER_ORIGIN}/policy/returns`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+              <a href="#/policy/returns" className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
                 {t.footerReturnsPolicy}
               </a>
-              <a href={`${RENDER_ORIGIN}/policy/privacy`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+              <a href="#/policy/privacy" className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
                 {t.footerPrivacyPolicy}
               </a>
-              <a href={`${RENDER_ORIGIN}/policy/contact`} className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
+              <a href="#/policy/contact" className="block text-sm text-[#f0f2ed]/70 transition-colors hover:text-[#f97316]">
                 {t.footerContactUs}
               </a>
             </nav>
@@ -2038,12 +2059,24 @@ function CheckoutView({
           </dl>
           <p className="mt-4 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.trackOrderHint}</p>
         </div>
-        <button
-          onClick={() => go('shop')}
-          className="mt-8 inline-flex min-h-12 items-center rounded-full bg-royal px-8 font-semibold text-white"
-        >
-          {t.backToShopBtn}
-        </button>
+        {/* Track order lives on this shop now (#/track-order) — the
+            confirmation used to tell customers to keep the code with
+            nowhere to use it (the footer link went to Render and
+            302'd to staff sign-in). The code rides along pre-filled. */}
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <button
+            onClick={() => go(`track-order?code=${encodeURIComponent(placed.orderCode)}`)}
+            className="inline-flex min-h-12 items-center rounded-full bg-royal px-8 font-semibold text-white"
+          >
+            {t.footerTrackOrder}
+          </button>
+          <button
+            onClick={() => go('shop')}
+            className="inline-flex min-h-12 items-center rounded-full border border-line bg-white px-8 font-semibold text-pine dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed]"
+          >
+            {t.backToShopBtn}
+          </button>
+        </div>
       </section>
     );
   }
