@@ -64,6 +64,9 @@ const FETCH_TIMEOUT_MS = 2500;
 // waited on, never shown). The Render admin is already woken by the settings
 // fetch below, so both backends are warm by the time anything needs them.
 export const VERCEL_URL = 'https://nelly-life-six.vercel.app/';
+// GATEWAY_URL — the Cloudflare front page, the brand's home. On this shop,
+// Home and the logo always go back to the Gateway (Jaber, 2026-11-29).
+export const GATEWAY_URL = 'https://nelly-life-gateway.pages.dev';
 function wakeVercel(): void {
   try {
     fetch(VERCEL_URL, { mode: 'no-cors', keepalive: true, cache: 'no-store' }).catch(() => {});
