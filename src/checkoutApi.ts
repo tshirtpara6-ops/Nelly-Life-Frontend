@@ -1,20 +1,23 @@
 // Own checkout — runtime product/variant ID resolution + order POST.
-// VERIFIED FACTS (2026-11-29, live Render):
-// - GET /api/products returns only the OLD 5 admin products (ids 1–5,
-//   slugs heavyweight-supima-cotton-tee, tailored-relaxed-linen-overshirt,
-//   structured-merino-knit-polo, pleated-wide-leg-trouser,
-//   minimalist-leather-crossbody). The 5 new shop slugs return 404 TODAY.
+// VERIFIED FACTS (2026-11-29, live Render — audit):
+// - GET /api/products returns all 10 products, and GET
+//   /api/products/:slug returns 200 for all 5 new shop slugs
+//   (premium-combed-cotton-tee, breathable-linen-casual-shirt,
+//   classic-pique-cotton-polo, comfort-stretch-chinos,
+//   classic-cotton-panjabi) with matching colour/size. An earlier
+//   comment claiming the new slugs 404'd was stale and is removed.
 // - GET /api/products/:slug returns { product: { id, colors: [
 //   { colorName, sizes: [{ variantId, size }] } ] } }.
 // - POST /api/orders validates every item against the DB
 //   (SELECT ... WHERE pv.id=? AND p.id=?) and throws on unknown ids.
-// A parallel agent is adding a slug-guarded DB migration in the admin
-// that inserts the 5 new shop products; after the admin redeploys on
-// Render, GET /api/products WILL include them. So this module resolves
-// IDs AT RUNTIME at checkout time, matching by slug, then by the
-// customer's chosen colour name + size. If ANY cart item has no match,
-// the order is BLOCKED with a clear Bengali message — NEVER fake IDs,
-// never silently substitute another product.
+// This module still resolves IDs AT RUNTIME at checkout time,
+// matching by slug, then by the customer's chosen colour name +
+// size. If ANY cart item has no match, the order is BLOCKED with a
+// clear Bengali message — NEVER fake IDs, never silently substitute
+// another product. A network/timeout failure is reported as
+// 'unreachable' (distinct from 'not-in-admin'), so the customer is
+// never told a product is missing when the server simply could not
+// be reached.
 //
 // HONEST GAP (server-side, not fixable from the shop): the admin's
 // createOrder charges the settings delivery fee for the district and
@@ -63,15 +66,31 @@ interface AdminProductDetail {
 // 30s per request, with a "server waking" state in the UI.
 const FETCH_TIMEOUT_MS = 30000;
 
-async function fetchJson(url: string): Promise<unknown> {
+// Fetch outcome, kept distinct so the caller never mistakes a network
+// failure for a missing product:
+// - 'ok': HTTP 2xx with a parsed JSON body.
+// - 'not-found': HTTP 404 — the product genuinely is not in the admin.
+// - 'unreachable': anything else — network/CORS error, timeout/abort,
+//   non-404 HTTP error, or an unparseable body.
+type FetchResult =
+  | { status: 'ok'; data: unknown }
+  | { status: 'not-found' }
+  | { status: 'unreachable' };
+
+async function fetchJson(url: string): Promise<FetchResult> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
     const res = await fetch(url, { signal: ctrl.signal });
-    if (!res.ok) return null;
-    return await res.json();
+    if (res.status === 404) return { status: 'not-found' };
+    if (!res.ok) return { status: 'unreachable' };
+    try {
+      return { status: 'ok', data: await res.json() };
+    } catch {
+      return { status: 'unreachable' };
+    }
   } catch {
-    return null;
+    return { status: 'unreachable' };
   } finally {
     clearTimeout(timer);
   }
@@ -92,10 +111,20 @@ export async function resolveCartItems(
   const items: ResolvedItem[] = [];
   const missing: MissingItem[] = [];
   for (const line of cart) {
-    const data = await fetchJson(
+    const result = await fetchJson(
       `${RENDER_ORIGIN}/api/products/${encodeURIComponent(line.slug)}`,
     );
-    const product = (data as { product?: AdminProductDetail } | null)?.product;
+    // A network/timeout failure is 'unreachable' — never reported as a
+    // missing product. Only a real HTTP 404 means 'not-in-admin'.
+    if (result.status !== 'ok') {
+      missing.push({
+        slug: line.slug,
+        name: line.name,
+        reason: result.status === 'not-found' ? 'not-in-admin' : 'unreachable',
+      });
+      continue;
+    }
+    const product = (result.data as { product?: AdminProductDetail } | null)?.product;
     if (!product || typeof product.id !== 'number') {
       missing.push({
         slug: line.slug,
@@ -198,11 +227,22 @@ export interface OrderConfirmation {
   items: { productName: string; colorName: string; size: string; quantity: number; unitPrice: number; lineTotal: number }[];
 }
 
-/** Public receipt — GET /api/orders/confirmation/:orderCode. */
-export async function fetchConfirmation(orderCode: string): Promise<OrderConfirmation | null> {
-  const data = await fetchJson(
-    `${RENDER_ORIGIN}/api/orders/confirmation/${encodeURIComponent(orderCode)}`,
+/** Public receipt — GET /api/orders/confirmation/:orderCode?phone=…
+ * The server now REQUIRES the registered mobile number as ?phone=
+ * (same phone match as /track; missing/wrong phone returns a generic
+ * 404). Best-effort as always: any failure returns null and never
+ * breaks checkout. `phone` is optional here so the current call site
+ * (which does not pass it yet) keeps compiling — until it is wired
+ * through, the server 404s and this simply returns null. */
+export async function fetchConfirmation(
+  orderCode: string,
+  phone?: string,
+): Promise<OrderConfirmation | null> {
+  const query = phone ? `?phone=${encodeURIComponent(phone)}` : '';
+  const result = await fetchJson(
+    `${RENDER_ORIGIN}/api/orders/confirmation/${encodeURIComponent(orderCode)}${query}`,
   );
-  const order = (data as { order?: OrderConfirmation } | null)?.order;
+  if (result.status !== 'ok') return null;
+  const order = (result.data as { order?: OrderConfirmation } | null)?.order;
   return order && order.orderCode ? order : null;
 }

@@ -50,9 +50,10 @@ export interface SiteSettings {
   bkashInstructions: string;
   nagadNumber: string; // '' = not set yet
   nagadInstructions: string;
-  // Social profile URLs. facebookUrl/instagramUrl fall back to the known
-  // profiles; tiktok/youtube/twitter/threads have NO fallback — those
-  // icons show only when a real URL is set.
+  // Social profile URLs. NO fallbacks — every icon shows only when a
+  // real URL is set in admin Settings (empty = icon hidden), same as
+  // TikTok/YouTube/X/Threads. Never link a guessed handle: the old
+  // instagram.com/neyliilife fallback was unverified.
   facebookUrl: string;
   instagramUrl: string;
   tiktokUrl: string;
@@ -94,8 +95,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   bkashInstructions: '',
   nagadNumber: '',
   nagadInstructions: '',
-  facebookUrl: 'https://www.facebook.com/neylilife',
-  instagramUrl: 'https://www.instagram.com/neyliilife',
+  facebookUrl: '',
+  instagramUrl: '',
   tiktokUrl: '',
   youtubeUrl: '',
   twitterUrl: '',
@@ -199,8 +200,8 @@ export function sanitizeSettings(raw: unknown): SiteSettings {
     bkashInstructions: text('bkashInstructions', ''),
     nagadNumber: isRealPaymentNumber(r.nagadNumber) ? (r.nagadNumber as string).trim() : '',
     nagadInstructions: text('nagadInstructions', ''),
-    facebookUrl: isRealUrl(r.facebookUrl) ? (r.facebookUrl as string).trim() : d.facebookUrl,
-    instagramUrl: isRealUrl(r.instagramUrl) ? (r.instagramUrl as string).trim() : d.instagramUrl,
+    facebookUrl: isRealUrl(r.facebookUrl) ? (r.facebookUrl as string).trim() : '',
+    instagramUrl: isRealUrl(r.instagramUrl) ? (r.instagramUrl as string).trim() : '',
     tiktokUrl: isRealUrl(r.tiktokUrl) ? (r.tiktokUrl as string).trim() : '',
     youtubeUrl: isRealUrl(r.youtubeUrl) ? (r.youtubeUrl as string).trim() : '',
     twitterUrl: isRealUrl(r.twitterUrl) ? (r.twitterUrl as string).trim() : '',
