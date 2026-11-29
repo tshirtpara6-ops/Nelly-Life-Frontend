@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AtSign,
   Banknote,
@@ -24,9 +24,11 @@ import {
 } from 'lucide-react';
 import { STRINGS, type Lang } from './i18n';
 import {
-  CATEGORIES,
+  categoriesOf,
+  colorHex,
   formatTaka,
   PRODUCTS,
+  realProducts,
   visibleProducts,
   type Audience,
   type Product,
@@ -51,6 +53,7 @@ import {
   type MissingItem,
   type PlacedOrder,
 } from './checkoutApi';
+import { useLiveProducts, type LiveCatalogue } from './liveProducts';
 
 interface CartItem {
   slug: string;
@@ -130,6 +133,11 @@ export default function App() {
   const [lang, setLang] = useState<Lang>('bn');
   const [route, setRoute] = useState<Route>(parseHash);
   const site = useSiteSettings();
+  // Live admin catalogue (P2): admin-added products appear without a
+  // rebuild. Starts as the cached catalogue (or empty) and refreshes
+  // in the background; on any failure it stays empty and the shop
+  // renders exactly as before from the built-in list.
+  const live = useLiveProducts();
   const { dark, toggleTheme } = useTheme();
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -272,10 +280,11 @@ export default function App() {
     );
   }
 
-  // The merged list — real products + visible demo fillers — is what
-  // every view resolves against, so a hidden / switched-off demo can
-  // never be opened, added, or ordered from any route.
-  const visible = visibleProducts(site);
+  // The merged list — real products (built-in + live admin) + visible
+  // demo fillers — is what every view resolves against, so a hidden /
+  // switched-off demo can never be opened, added, or ordered from any
+  // route, and a live admin product opens like any built-in one.
+  const visible = visibleProducts(site, live);
   const product = route.view === 'product' ? visible.find((p) => p.slug === route.slug) : undefined;
   const announcement =
     site.announcementEnabled && (lang === 'bn' ? site.announcementTextBn : site.announcementTextEn);
@@ -315,6 +324,7 @@ export default function App() {
             t={t}
             lang={lang}
             site={site}
+            live={live}
           />
         )}
         {route.view === 'shop' && (
@@ -326,12 +336,13 @@ export default function App() {
             added={added}
             demoNote={demoNote}
             site={site}
+            live={live}
             initialCategory={route.category}
             initialAudience={route.audience}
           />
         )}
         {route.view === 'product' && product && (
-          <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} onBuyNow={buyNow} site={site} demoNote={demoNote} />
+          <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} onBuyNow={buyNow} site={site} live={live} demoNote={demoNote} />
         )}
         {route.view === 'product' && !product && (
           <div className="mx-auto max-w-3xl px-4 py-24 text-center">
@@ -520,10 +531,12 @@ function Home({
   t,
   lang,
   site,
+  live,
 }: {
   t: Record<string, string>;
   lang: Lang;
   site: SiteSettings;
+  live: LiveCatalogue;
 }) {
   const hero = PRODUCTS[0];
   return (
@@ -573,12 +586,12 @@ function Home({
 
       {/* Home v2 sections (gateway layout): New Arrivals first, then
           Featured, then one section per group. See HomeSections below. */}
-      <HomeSections t={t} lang={lang} site={site} />
+      <HomeSections t={t} lang={lang} site={site} live={live} />
 
       <section className="mx-auto max-w-6xl px-4 pb-4 sm:px-6">
         <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.categories}</h2>
         <div className="mt-5 flex flex-wrap gap-2">
-          {CATEGORIES.map((c) => (
+          {categoriesOf(visibleProducts(site, live)).map((c) => (
             <a
               key={c}
               href={`#/shop/category/${encodeURIComponent(c)}`}
@@ -671,14 +684,19 @@ function HomeSections({
   t,
   lang,
   site,
+  live,
 }: {
   t: Record<string, string>;
   lang: Lang;
   site: SiteSettings;
+  live: LiveCatalogue;
 }) {
-  const all = visibleProducts(site);
+  const all = visibleProducts(site, live);
   const demos = all.filter((p) => p.demo);
-  const real = PRODUCTS;
+  // Real products = built-in + live admin products (never demos). A
+  // live product lands in New Arrivals / Featured / its group section
+  // exactly like a built-in one, via its admin flags and group.
+  const real = realProducts(live);
   const sections: HomeSection[] = [];
 
   // 1) New Arrivals — real new first, then demo new (2 + 8 = 10).
@@ -843,6 +861,15 @@ function discountOf(p: Product): { pct: number; save: number } | null {
     pct: Math.round((1 - p.price / p.compareAt) * 100),
     save: p.compareAt - p.price,
   };
+}
+
+/** Swatch background for a colour option: the curated true-colour hex
+    when the name maps to one, otherwise the colour's own photo cropped
+    into the dot — always the true colour, never a guessed one. */
+function swatchStyle(c: ProductColor): CSSProperties {
+  const hex = colorHex(c.name);
+  if (hex) return { backgroundColor: hex };
+  return { backgroundImage: `url(${c.image})`, backgroundSize: 'cover', backgroundPosition: 'center' };
 }
 
 function ProductCard({
@@ -1025,6 +1052,7 @@ function Shop({
   added,
   demoNote,
   site,
+  live,
   initialCategory,
   initialAudience,
 }: {
@@ -1034,6 +1062,7 @@ function Shop({
   added: string;
   demoNote: string;
   site: SiteSettings;
+  live: LiveCatalogue;
   initialCategory?: string;
   initialAudience?: string;
 }) {
@@ -1054,8 +1083,10 @@ function Shop({
 
   // Demo fillers are displayed products: they appear in the grid and
   // in the category counts below. Their card buttons stay inert via
-  // the demo guard in addToCart (App).
-  const all = visibleProducts(site);
+  // the demo guard in addToCart (App). Live admin products are in
+  // this list too, with their real categories.
+  const all = visibleProducts(site, live);
+  const categories = categoriesOf(all);
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1138,7 +1169,7 @@ function Shop({
                 <span className="text-xs text-muted dark:text-[#9aa0a6]">{all.length}</span>
               </button>
             </li>
-            {CATEGORIES.map((c) => {
+            {categories.map((c) => {
               const n = all.filter((p) => p.category === c).length;
               return (
                 <li key={c}>
@@ -1199,7 +1230,7 @@ function Shop({
             >
               {t.allProducts} · {all.length}
             </button>
-            {CATEGORIES.map((c) => {
+            {categories.map((c) => {
               const n = all.filter((p) => p.category === c).length;
               return (
                 <button
@@ -1249,9 +1280,16 @@ function Shop({
 /* ---------------- Product detail ---------------- */
 
 /* ---------------- Product detail ----------------
-   Redesigned 2026-11-29 (Jaber: "make it world-famous"): studied the
-   product pages of Nike, Apple, Zara, FabriLife, Amazon and top Shopify
-   stores, then distilled one minimalist Nelly Life page.
+   Redesigned 2026-11-29, polished 2026-11-30 to Jaber's refined bar:
+   NOT literally "world's best" — the page must FEEL completely expert,
+   very user-friendly and very aesthetic to the eye. Studied what makes
+   expert ecommerce pages feel that way (Nike, Apple, Zara, FabriLife,
+   Amazon, top Shopify stores / Baymard 2026) and distilled one
+   minimalist Nelly Life page: clear visual hierarchy (photo → title →
+   price → options → primary action), generous-but-tight spacing,
+   readable type scale, an obvious primary action, effortless variant
+   picking, trust without clutter, and a gallery that feels rich even
+   with one photo (restored thumbnail strip below).
    - Nike: photography speaks, pill CTAs, contextual labels, sticky
      Add-to-Bag on mobile, sale = crossed-out price + % badge.
    - Apple: step-by-step configuration in one flow, live price/total as
@@ -1276,6 +1314,7 @@ function ProductDetail({
   onAdd,
   onBuyNow,
   site,
+  live,
   demoNote,
 }: {
   t: Record<string, string>;
@@ -1284,6 +1323,7 @@ function ProductDetail({
   onAdd: (p: Product, color: ProductColor, size: string, qty: number) => void;
   onBuyNow: (p: Product, color: ProductColor, size: string, qty: number) => void;
   site: SiteSettings;
+  live: LiveCatalogue;
   demoNote: string;
 }) {
   const [color, setColor] = useState(product.colors[0]);
@@ -1339,7 +1379,10 @@ function ProductDetail({
         {/* Gallery — sticky on desktop while the buy box scrolls (Apple).
             Square photos, never cropped (object-contain). */}
         <div className="md:sticky md:top-24 md:self-start">
-          <div className="relative overflow-hidden rounded-3xl border border-line bg-stone dark:border-[#2e3237] dark:bg-[#26292e]">
+          {/* Main photo — soft lift shadow so the frame sits above the
+              page instead of flattening into it; the photo itself
+              stays object-contain, never cropped. */}
+          <div className="relative overflow-hidden rounded-3xl border border-line bg-stone shadow-[0_2px_24px_rgba(11,42,74,0.07)] dark:border-[#2e3237] dark:bg-[#26292e]">
             <img src={img} alt={product.name} className="aspect-square w-full object-contain" />
             {disc && (
               <span className="absolute left-3 top-3 z-10 rounded-full bg-[#e11d48] px-2.5 py-1 text-xs font-bold text-white">
@@ -1373,14 +1416,25 @@ function ProductDetail({
               </>
             )}
           </div>
-          {gallery.length > 1 && (
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          {/* Thumbnail strip — restored 2026-11-30 (Jaber-reported
+              regression): the redesign gated this on gallery.length > 1,
+              but her 5 products each have ONE photo, so the strip never
+              rendered. The ORIGINAL showed it whenever there was at
+              least one photo (source/.../ProductDetailPage.tsx:555:
+              selectedColorGallery.length > 0, mt-4 grid grid-cols-4
+              gap-2) — same rule and same 4-column grid restored here.
+              Square photos, object-contain, active ring on the
+              selected one. Arrows + counter above stay gated to 2+
+              photos — they make no sense with one photo. */}
+          {gallery.length > 0 && (
+            <div className="mt-4 grid grid-cols-4 gap-2">
               {gallery.map((g, i) => (
                 <button
                   key={i}
                   onClick={() => setImg(g)}
                   aria-label={lang === 'bn' ? `ছবি ${i + 1}` : `Photo ${i + 1}`}
-                  className={`h-[72px] w-[72px] shrink-0 overflow-hidden rounded-xl border-2 bg-stone transition dark:bg-[#26292e] ${img === g ? 'border-royal' : 'border-line hover:border-royal/60 dark:border-[#2e3237]'}`}
+                  aria-pressed={img === g}
+                  className={`aspect-square w-full overflow-hidden rounded-xl border-2 bg-stone transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-royal dark:bg-[#26292e] ${img === g ? 'border-royal shadow-sm' : 'border-line hover:border-royal/60 dark:border-[#2e3237]'}`}
                 >
                   <img src={g} alt="" className="h-full w-full object-contain" />
                 </button>
@@ -1396,8 +1450,11 @@ function ProductDetail({
           <h1 className="font-display mt-2 text-3xl font-semibold leading-tight text-pine dark:text-[#f0f2ed] md:text-4xl">
             {lang === 'bn' ? product.nameBn : product.name}
           </h1>
-          {/* Price — FabriLife line: price + strikethrough + % pill. */}
-          <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2">
+          {/* Price — FabriLife line: price + strikethrough + % pill +
+              Save pill, all in ONE line so nothing dangles below it.
+              A breath more air under the title (mt-4) so the price —
+              the second thing the eye meets — has room to land. */}
+          <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2">
             <span className="taka text-[1.75rem] font-bold leading-none text-accent-deep md:text-3xl">
               {formatTaka(product.price)}
             </span>
@@ -1409,6 +1466,9 @@ function ProductDetail({
                 <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-white">
                   -{disc.pct}%
                 </span>
+                <span className="rounded-full bg-[#dcfce7] px-2.5 py-0.5 text-xs font-bold text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
+                  {t.saveTag} {formatTaka(disc.save)}
+                </span>
               </>
             )}
             {freeShip && (
@@ -1417,12 +1477,19 @@ function ProductDetail({
               </span>
             )}
           </p>
-          {disc && (
-            <span className="mt-2 inline-block rounded-full bg-[#dcfce7] px-2.5 py-0.5 text-xs font-bold text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
-              {t.saveTag} {formatTaka(disc.save)}
-            </span>
-          )}
 
+          {/* Colour — crafted selector (Jaber, 2026-11-30): the colour
+              NAME in clear type + a refined swatch dot beside it, not
+              just slapped on. Each option is a small pill in the same
+              language as the size pills (rounded-full, hairline
+              border, min-h-11). The swatch is a true-colour 28px dot
+              with a soft ring and a whisper of shadow so even white
+              reads on white; the SELECTED pill is solid brand royal
+              blue with white text — exactly like a selected size pill
+              — and its swatch gains a white ring, so the pick is
+              unmistakable but elegant. Unselected swatches keep calm
+              neutral rings that fit the light-black/stone palette in
+              both modes. */}
           <div className="mt-6 border-t border-line pt-6 dark:border-[#2e3237]">
             <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">
               {t.color}{' '}
@@ -1430,27 +1497,43 @@ function ProductDetail({
                 — {lang === 'bn' ? color.nameBn : color.name}
               </span>
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {product.colors.map((c) => (
-                <button
-                  key={c.name}
-                  onClick={() => {
-                    setColor(c);
-                    setImg(c.image);
-                  }}
-                  className={`min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors ${
-                    color.name === c.name
-                      ? 'border-royal bg-royal text-white dark:border-[#0c96fe] dark:bg-[#0c63e5]'
-                      : 'border-line bg-white text-pine hover:border-royal/60 dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] dark:hover:border-[#0c96fe]/60'
-                  }`}
-                >
-                  {lang === 'bn' ? c.nameBn : c.name}
-                </button>
-              ))}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {product.colors.map((c) => {
+                const selected = color.name === c.name;
+                return (
+                  <button
+                    key={c.name}
+                    onClick={() => {
+                      setColor(c);
+                      setImg(c.image);
+                    }}
+                    aria-pressed={selected}
+                    className={`inline-flex min-h-11 items-center gap-2.5 rounded-full border py-1.5 pl-2 pr-4 text-sm font-semibold transition-all active:scale-[0.98] ${
+                      selected
+                        ? 'border-royal bg-royal text-white shadow-md shadow-royal/25 dark:border-[#0c96fe] dark:bg-[#0c63e5]'
+                        : 'border-line bg-white text-pine hover:border-royal/60 dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] dark:hover:border-[#0c96fe]/60'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={swatchStyle(c)}
+                      className={`h-7 w-7 shrink-0 rounded-full shadow-sm ${
+                        selected
+                          ? 'ring-2 ring-white'
+                          : 'ring-1 ring-black/10 dark:ring-white/20'
+                      }`}
+                    />
+                    {lang === 'bn' ? c.nameBn : c.name}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="mt-5">
+          {/* Step rhythm: each option block gets the same generous gap
+              (mt-6), so colour → size → quantity read as three calm
+              steps instead of one dense block. */}
+          <div className="mt-6">
             <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">
               {t.size}{' '}
               <span className="font-normal text-muted dark:text-[#9aa0a6]">— {size}</span>
@@ -1460,9 +1543,9 @@ function ProductDetail({
                 <button
                   key={s}
                   onClick={() => setSize(s)}
-                  className={`min-h-11 min-w-12 rounded-full border px-4 text-sm font-semibold transition-colors ${
+                  className={`min-h-11 min-w-12 rounded-full border px-4 text-sm font-semibold transition-all active:scale-[0.98] ${
                     size === s
-                      ? 'border-royal bg-royal text-white dark:border-[#0c96fe] dark:bg-[#0c63e5]'
+                      ? 'border-royal bg-royal text-white shadow-md shadow-royal/25 dark:border-[#0c96fe] dark:bg-[#0c63e5]'
                       : 'border-line bg-white text-pine hover:border-royal/60 dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] dark:hover:border-[#0c96fe]/60'
                   }`}
                 >
@@ -1472,7 +1555,10 @@ function ProductDetail({
             </div>
           </div>
 
-          <div className="mt-5 flex items-center justify-between gap-3">
+          {/* Quantity + live total — divided off from the options by a
+              hairline, so the "what will I pay" line has its own
+              moment before the buttons. */}
+          <div className="mt-6 flex items-center justify-between gap-3 border-t border-line pt-5 dark:border-[#2e3237]">
             <div className="flex items-center gap-3">
               <span className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">{t.quantity}</span>
               <div className="flex items-center rounded-full border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
@@ -1499,10 +1585,14 @@ function ProductDetail({
             </p>
           </div>
 
+          {/* Primary action — unmistakable: full-width orange with a
+              soft lift shadow, and a tiny press-down so the tap feels
+              answered. The secondary action stays a quiet royal
+              outline; nothing else competes with Buy Now. */}
           <div ref={ctaRef} className="mt-6 flex flex-col gap-3">
             <button
               onClick={() => onBuyNow(product, color, size, qty)}
-              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-accent px-6 text-base font-bold text-white transition-colors hover:bg-accent-deep"
+              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-accent px-6 text-base font-bold text-white shadow-md shadow-accent/25 transition-all hover:bg-accent-deep active:scale-[0.99]"
             >
               {t.buyNow}
             </button>
@@ -1517,7 +1607,7 @@ function ProductDetail({
                   setTimeout(() => setAdded(false), 1600);
                 }
               }}
-              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border-2 border-royal bg-white px-6 text-base font-bold text-royal transition-colors hover:bg-royal-soft dark:border-[#0c96fe] dark:bg-transparent dark:text-[#0c96fe] dark:hover:bg-[#0c63e5]/20"
+              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border-2 border-royal bg-white px-6 text-base font-bold text-royal transition-all hover:bg-royal-soft active:scale-[0.99] dark:border-[#0c96fe] dark:bg-transparent dark:text-[#0c96fe] dark:hover:bg-[#0c63e5]/20"
             >
               {added ? <Check size={18} /> : <ShoppingBag size={18} />}
               {added ? (lang === 'bn' ? 'কার্টে যোগ হয়েছে' : 'Added to cart') : t.addToCart}
@@ -1531,24 +1621,33 @@ function ProductDetail({
 
           {/* Trust — Amazon/Baymard: delivery cost and returns sit next
               to the button. Only real facts: charges from Settings, COD,
-              and the returns policy link. */}
+              and the returns policy link. Each row is two lines now —
+              a semibold label the eye catches first, then the detail
+              in muted text — so the delivery charges stop reading as
+              one dense paragraph. */}
           <div className="mt-5 overflow-hidden rounded-2xl border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]">
             <div className="flex items-center gap-3 px-4 py-3">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
                 <Truck size={16} />
               </span>
-              <p className="text-sm text-ink-soft dark:text-[#c9cdc4]">
-                {t.delivery}: {lang === 'bn'
-                  ? `ঢাকার ভেতরে ${formatTaka(site.deliveryChargeInside)}, বাইরে ${formatTaka(site.deliveryChargeOutside)}`
-                  : `${formatTaka(site.deliveryChargeInside)} inside Dhaka, ${formatTaka(site.deliveryChargeOutside)} outside`}
-                {site.freeDeliveryMin > 0 ? ` · ${formatTaka(site.freeDeliveryMin)}+ ${t.freeDeliveryTag}` : ''}
-              </p>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">{t.delivery}</p>
+                <p className="mt-0.5 text-sm text-ink-soft dark:text-[#c9cdc4]">
+                  {lang === 'bn'
+                    ? `ঢাকার ভেতরে ${formatTaka(site.deliveryChargeInside)}, বাইরে ${formatTaka(site.deliveryChargeOutside)}`
+                    : `${formatTaka(site.deliveryChargeInside)} inside Dhaka, ${formatTaka(site.deliveryChargeOutside)} outside`}
+                  {site.freeDeliveryMin > 0 ? ` · ${formatTaka(site.freeDeliveryMin)}+ ${t.freeDeliveryTag}` : ''}
+                </p>
+              </div>
             </div>
             <div className="flex items-center gap-3 border-t border-line px-4 py-3 dark:border-[#2e3237]">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
                 <Banknote size={16} />
               </span>
-              <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">{t.cod}</p>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">{t.cod}</p>
+                <p className="mt-0.5 text-sm text-ink-soft dark:text-[#c9cdc4]">{t.payCODSub}</p>
+              </div>
             </div>
             <a href="#/policy/returns" className="flex items-center gap-3 border-t border-line px-4 py-3 transition-colors hover:bg-stone dark:border-[#2e3237] dark:hover:bg-[#26292e]">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
@@ -1561,24 +1660,29 @@ function ProductDetail({
         </div>
       </div>
 
-      {/* Details — FabriLife spec block below the buy box. */}
+      {/* Details — FabriLife spec block below the buy box. One hairline
+          only (the section's own top rule): the fabric line used to
+          carry a second rule just below it, which read as clutter. */}
       <div className="mt-10 border-t border-line pt-8 dark:border-[#2e3237] md:mt-14">
         <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.productDetails}</h2>
         <p className="mt-3 max-w-3xl leading-relaxed text-ink-soft dark:text-[#c9cdc4]">
           {lang === 'bn' ? product.detailBn : product.detail}
         </p>
-        <p className="mt-5 max-w-3xl border-t border-line pt-4 text-sm text-ink-soft dark:border-[#2e3237] dark:text-[#c9cdc4]">
+        <p className="mt-4 max-w-3xl text-sm text-ink-soft dark:text-[#c9cdc4]">
           <span className="font-semibold text-pine dark:text-[#f0f2ed]">{t.fabric}: </span>
           {lang === 'bn' ? product.fabricBn : product.fabric}
         </p>
       </div>
 
-      <div className="mt-10 md:mt-14">
+      {/* Related products — separated from Details by its own hairline,
+          so the two sections stop running together. */}
+      <div className="mt-10 border-t border-line pt-8 dark:border-[#2e3237] md:mt-14 md:pt-10">
         <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.youMayLike}</h2>
         <div className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
           {/* Related products — from the merged visible list, so demo
-              fillers appear here too (their card buttons stay inert). */}
-          {visibleProducts(site).filter((p) => p.id !== product.id)
+              fillers appear here too (their card buttons stay inert),
+              and so do live admin products. */}
+          {visibleProducts(site, live).filter((p) => p.id !== product.id)
             .slice(0, 4)
             .map((p) => (
               <ProductCard
@@ -1614,7 +1718,7 @@ function ProductDetail({
             </div>
             <button
               onClick={() => onBuyNow(product, color, size, qty)}
-              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-accent px-5 text-sm font-bold text-white transition-colors hover:bg-accent-deep"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-accent px-5 text-sm font-bold text-white shadow-sm shadow-accent/25 transition-all hover:bg-accent-deep active:scale-[0.98]"
             >
               {t.buyNow}
             </button>
