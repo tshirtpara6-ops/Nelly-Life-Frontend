@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Banknote,
   Check,
   ChevronRight,
   Facebook,
@@ -9,24 +10,23 @@ import {
   Minus,
   Phone,
   Plus,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   Truck,
   X,
 } from 'lucide-react';
 import { STRINGS, type Lang } from './i18n';
+import { useSiteSettings, type SiteSettings } from './siteSettings';
 import {
   CATEGORIES,
   DELIVERY_INSIDE,
   DELIVERY_OUTSIDE,
-  EMAIL,
   FACEBOOK_URL,
   formatTaka,
   MESSENGER_URL,
-  PHONE_DISPLAY,
   productBySlug,
   PRODUCTS,
-  WHATSAPP_NUMBER,
   type Product,
   type ProductColor,
 } from './data/products';
@@ -86,6 +86,10 @@ export default function App() {
   const [added, setAdded] = useState('');
 
   const t = STRINGS[lang];
+
+  // Live site settings from the admin (Render) — renders instantly from
+  // built-in defaults, then upgrades in the background when the fetch lands.
+  const site = useSiteSettings();
 
   useEffect(() => {
     const onHash = () => setRoute(parseHash());
@@ -161,13 +165,20 @@ export default function App() {
       lang === 'bn' ? 'ঠিকানা:' : 'Address:',
       lang === 'bn' ? 'ফোন:' : 'Phone:',
     ];
-    return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
+    return `https://wa.me/${site.whatsappNumber}?text=${encodeURIComponent(lines.join('\n'))}`;
   }
 
   const product = route.view === 'product' ? productBySlug(route.slug) : undefined;
+  const announcement =
+    site.announcementEnabled && (lang === 'bn' ? site.announcementTextBn : site.announcementTextEn);
 
   return (
     <div lang={lang} className="min-h-screen bg-stone text-ink">
+      {announcement && (
+        <p className="bg-ink px-4 py-2 text-center text-xs font-semibold tracking-wide text-white">
+          {announcement}
+        </p>
+      )}
       <Header
         t={t}
         lang={lang}
@@ -183,6 +194,7 @@ export default function App() {
           <Home
             t={t}
             lang={lang}
+            site={site}
             onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])}
             added={added}
           />
@@ -191,7 +203,7 @@ export default function App() {
           <Shop t={t} lang={lang} onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])} added={added} />
         )}
         {route.view === 'product' && product && (
-          <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} />
+          <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} whatsappNumber={site.whatsappNumber} />
         )}
         {route.view === 'product' && !product && (
           <div className="mx-auto max-w-3xl px-4 py-24 text-center">
@@ -206,9 +218,9 @@ export default function App() {
           </div>
         )}
         <HowToOrder t={t} />
-        <ContactSection t={t} lang={lang} />
+        <ContactSection t={t} lang={lang} site={site} />
       </main>
-      <Footer t={t} lang={lang} />
+      <Footer t={t} lang={lang} site={site} />
       {/* Sticky cart button: always reachable on mobile, shows count + total. */}
       {cartCount > 0 && !cartOpen && (
         <button
@@ -335,62 +347,62 @@ function Header({
 function Home({
   t,
   lang,
+  site,
   onAdd,
   added,
 }: {
   t: Record<string, string>;
   lang: Lang;
+  site: SiteSettings;
   onAdd: (p: Product) => void;
   added: string;
 }) {
   const hero = PRODUCTS[0];
+  // The one and only main hero — FabriLife model: ONLY the big image.
+  // No headline, no tagline, no text on the image at all. The image comes
+  // from Site Settings (uploaded in the admin); without one it falls back
+  // to the first product photo. The small pill button label comes from Settings too.
+  const heroImg = site.heroImageUrl || hero.gallery[0];
+  const button = lang === 'bn' ? site.heroButtonBn : site.heroButtonEn;
   return (
     <>
-      <section className="bg-stone">
-        <div className="mx-auto grid md:min-h-[calc(100vh-4rem)] md:grid-cols-[55%_45%]">
-          {/* Big image, full-bleed: one photo, no card, no text over it. */}
-          <div className="bg-stone-dark">
-            <img
-              src={hero.gallery[0]}
-              alt={lang === 'bn' ? hero.nameBn : hero.name}
-              width={1024}
-              height={1024}
-              fetchPriority="high"
-              loading="eager"
-              decoding="async"
-              sizes="(max-width: 767px) 100vw, 55vw"
-              className="aspect-[4/5] w-full object-cover md:aspect-auto md:h-full md:min-h-[calc(100vh-4rem)]"
-            />
-          </div>
-          {/* Plain text panel: eyebrow + giant type + one subline + one black button. */}
-          <div className="flex flex-col items-start justify-center px-6 py-12 sm:px-10 md:py-16">
-            <p
-              className="hero-anim text-xs font-bold uppercase tracking-[0.25em] text-royal-deep"
-              style={{ animationDelay: '0ms' }}
-            >
-              {t.heroEyebrow}
-            </p>
-            <h1
-              className="hero-anim font-display mt-5 whitespace-pre-line text-6xl font-semibold uppercase leading-[0.95] tracking-tight text-pine sm:text-7xl lg:text-8xl"
-              style={{ animationDelay: '80ms' }}
-            >
-              {t.heroTitle}
-            </h1>
-            <p className="hero-anim mt-5 text-lg text-ink-soft" style={{ animationDelay: '160ms' }}>
-              {t.heroSub}
-            </p>
-            <a
-              href="#/shop"
-              className="hero-anim mt-9 inline-flex min-h-12 w-full items-center justify-center bg-ink px-9 text-sm font-bold uppercase tracking-[0.15em] text-white transition-colors hover:bg-pine sm:w-auto"
-              style={{ animationDelay: '240ms' }}
-            >
-              {t.shopNow}
-            </a>
-          </div>
+      {/* ONE big full-bleed hero image only — no text on it. */}
+      <section className="relative">
+        <img
+          src={heroImg}
+          alt={lang === 'bn' ? hero.nameBn : hero.name}
+          width={1600}
+          height={1000}
+          fetchPriority="high"
+          loading="eager"
+          decoding="async"
+          sizes="100vw"
+          className="h-[60vh] min-h-[380px] w-full object-cover sm:h-[66vh]"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/30 to-transparent"
+        />
+        {/* Small Apple-style pill buttons, centred at the bottom — quiet, not bold. */}
+        <div className="absolute inset-x-0 bottom-5 flex flex-wrap items-center justify-center gap-2 px-4">
+          <a
+            href="#/shop"
+            className="inline-flex min-h-9 items-center justify-center rounded-full bg-ink/90 px-5 text-xs font-semibold tracking-[0.12em] text-white backdrop-blur transition-colors hover:bg-ink"
+          >
+            {button}
+          </a>
+          <a
+            href="#featured"
+            className="inline-flex min-h-9 items-center justify-center rounded-full bg-white/90 px-5 text-xs font-semibold tracking-[0.12em] text-ink backdrop-blur transition-colors hover:bg-white"
+          >
+            {t.viewCollection}
+          </a>
         </div>
       </section>
 
-      <section id="featured" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
+      <TrustStrip t={t} />
+
+      <section id="featured" className="mx-auto max-w-6xl px-4 py-6 sm:px-6 md:py-8">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-deep">{t.only5}</p>
@@ -432,26 +444,27 @@ function Home({
         </div>
       </section>
 
-      <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-        <h2 className="font-display text-3xl font-semibold text-pine">{t.whyTitle}</h2>
-        <div className="mt-6 grid gap-4 md:grid-cols-3">
-          <WhyCard title={t.why1} text={t.why1Text} />
-          <WhyCard title={t.why2} text={t.why2Text} />
-          <WhyCard title={t.why3} text={t.why3Text} />
-        </div>
-      </section>
     </>
   );
 }
 
-function WhyCard({ title, text }: { title: string; text: string }) {
+/* Slim, quiet trust strip — one row, small icons, no cards. */
+function TrustStrip({ t }: { t: Record<string, string> }) {
+  const items = [
+    { icon: Banknote, label: t.trustCod },
+    { icon: Truck, label: t.trustDelivery },
+    { icon: ShieldCheck, label: t.trustFabric },
+  ];
   return (
-    <div className="rounded-2xl border border-line bg-white p-6">
-      <span className="inline-grid h-10 w-10 place-items-center rounded-full bg-royal-soft text-royal">
-        <Check size={20} />
-      </span>
-      <h3 className="mt-4 text-lg font-bold text-pine">{title}</h3>
-      <p className="mt-2 text-sm leading-relaxed text-muted">{text}</p>
+    <div className="border-b border-line bg-white">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-1 px-4 py-3 sm:justify-between sm:px-6">
+        {items.map((item) => (
+          <span key={item.label} className="inline-flex items-center gap-2 text-xs font-semibold text-ink-soft">
+            <item.icon size={15} className="text-royal" />
+            {item.label}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -539,7 +552,7 @@ function Shop({
     [cat],
   );
   return (
-    <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 md:py-14">
+    <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6 md:py-8">
       <h1 className="font-display text-4xl font-semibold text-pine">{t.shopTitle}</h1>
       <p className="mt-2 text-muted">{t.shopSub}</p>
       <div className="mt-6 flex flex-wrap gap-2">
@@ -575,11 +588,13 @@ function ProductDetail({
   lang,
   product,
   onAdd,
+  whatsappNumber,
 }: {
   t: Record<string, string>;
   lang: Lang;
   product: Product;
   onAdd: (p: Product, color: ProductColor, size: string, qty: number) => void;
+  whatsappNumber: string;
 }) {
   const [color, setColor] = useState(product.colors[0]);
   const [size, setSize] = useState(product.sizes[0]);
@@ -594,12 +609,12 @@ function ProductDetail({
     setQtyState(1);
   }, [product]);
 
-  const waSingle = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const waSingle = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
     `${lang === 'bn' ? 'Neyli Life — অর্ডার করতে চাই' : 'Neyli Life — I want to order'}\n• ${lang === 'bn' ? product.nameBn : product.name} (${lang === 'bn' ? color.nameBn : color.name}, ${size}) x ${qty} — ${formatTaka(product.price * qty)}\n${lang === 'bn' ? 'পেমেন্ট: ক্যাশ অন ডেলিভারি' : 'Payment: Cash on Delivery'}`,
   )}`;
 
   return (
-    <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 md:py-12">
+    <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6 md:py-8">
       <button onClick={() => go('shop')} className="inline-flex min-h-11 items-center gap-1 font-semibold text-pine">
         ← {t.backToShop}
       </button>
@@ -717,7 +732,7 @@ function ProductDetail({
         </div>
       </div>
 
-      <div className="mt-12">
+      <div className="mt-8">
         <h2 className="font-display text-2xl font-semibold text-pine">{t.featured}</h2>
         <div className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
           {PRODUCTS.filter((p) => p.id !== product.id)
@@ -747,10 +762,10 @@ function HowToOrder({ t }: { t: Record<string, string> }) {
     { n: '৩', en: '3', title: t.step3, text: t.step3Text },
   ];
   return (
-    <section id="how" className="bg-pine py-12 text-white md:py-16">
+    <section id="how" className="bg-pine py-8 text-white md:py-10">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <h2 className="font-display text-3xl font-semibold">{t.howTitle}</h2>
-        <div className="mt-8 grid gap-4 md:grid-cols-3">
+        <div className="mt-5 grid gap-4 md:grid-cols-3">
           {steps.map((s) => (
             <div key={s.en} className="rounded-2xl border border-white/15 bg-white/5 p-6">
               <span className="font-display text-4xl text-accent-light">{s.n}</span>
@@ -764,20 +779,20 @@ function HowToOrder({ t }: { t: Record<string, string> }) {
   );
 }
 
-function ContactSection({ t, lang }: { t: Record<string, string>; lang: Lang }) {
+function ContactSection({ t, lang, site }: { t: Record<string, string>; lang: Lang; site: SiteSettings }) {
   return (
-    <section id="contact" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
+    <section id="contact" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 md:py-10">
       <h2 className="font-display text-3xl font-semibold text-pine">{t.contactTitle}</h2>
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <a href={`tel:${PHONE_DISPLAY}`} className="rounded-2xl border border-line bg-white p-5">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <a href={`tel:${site.contactPhone}`} className="rounded-2xl border border-line bg-white p-5">
           <Phone size={20} className="text-royal" />
           <p className="mt-3 font-semibold">{t.callUs}</p>
-          <p className="taka mt-1 text-lg font-bold">{PHONE_DISPLAY}</p>
+          <p className="taka mt-1 text-lg font-bold">{site.contactPhone}</p>
         </a>
-        <a href={`mailto:${EMAIL}`} className="rounded-2xl border border-line bg-white p-5">
+        <a href={`mailto:${site.contactEmail}`} className="rounded-2xl border border-line bg-white p-5">
           <Mail size={20} className="text-royal" />
           <p className="mt-3 font-semibold">{t.emailUs}</p>
-          <p className="mt-1 break-all font-bold">{EMAIL}</p>
+          <p className="mt-1 break-all font-bold">{site.contactEmail}</p>
         </a>
         <a href={FACEBOOK_URL} target="_blank" rel="noreferrer" className="rounded-2xl border border-line bg-white p-5">
           <Facebook size={20} className="text-royal" />
@@ -787,16 +802,16 @@ function ContactSection({ t, lang }: { t: Record<string, string>; lang: Lang }) 
         <div className="rounded-2xl border border-line bg-white p-5">
           <Truck size={20} className="text-royal" />
           <p className="mt-3 font-semibold">{lang === 'bn' ? 'ঠিকানা' : 'Address'}</p>
-          <p className="mt-1 font-bold">{t.address}</p>
+          <p className="mt-1 font-bold">{site.shopAddress}</p>
         </div>
       </div>
     </section>
   );
 }
 
-function Footer({ t, lang }: { t: Record<string, string>; lang: Lang }) {
+function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site: SiteSettings }) {
   return (
-    <footer className="bg-pine py-10 text-white">
+    <footer className="bg-pine py-6 text-white">
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 sm:px-6 md:flex-row md:items-center md:justify-between">
         <div className="flex items-center gap-3">
           <img
@@ -808,11 +823,14 @@ function Footer({ t, lang }: { t: Record<string, string>; lang: Lang }) {
             <p className="font-display text-2xl font-semibold">
               Neyli <span className="text-accent-light">Life</span>
             </p>
-            <p className="text-sm text-white/70">{t.footerNote}</p>
+            <p className="text-sm text-white/70">
+              {lang === 'bn' ? site.brandTaglineBn : site.brandTagline} —{' '}
+              {lang === 'bn' ? 'ঢাকা, বাংলাদেশ' : 'Dhaka, Bangladesh'}
+            </p>
           </div>
         </div>
         <div className="text-sm text-white/75">
-          <p className="taka">{PHONE_DISPLAY} · {EMAIL}</p>
+          <p className="taka">{site.contactPhone} · {site.contactEmail}</p>
           <p className="mt-1">
             <a href={FACEBOOK_URL} target="_blank" rel="noreferrer" className="underline">
               facebook.com/neylilife
