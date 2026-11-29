@@ -59,6 +59,12 @@ export interface SiteSettings {
   youtubeUrl: string;
   twitterUrl: string;
   threadsUrl: string;
+  // Demo fillers (src/data/demoProducts.ts) — show the demo products and
+  // the demo hero banner while true. Default true; false ONLY when the
+  // fetched value is explicitly false or 0.
+  showDemo: boolean;
+  // Demo catalogue ids to hide, e.g. ["demo-tee-white"]. [] = hide none.
+  hiddenDemoIds: string[];
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
@@ -94,6 +100,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   youtubeUrl: '',
   twitterUrl: '',
   threadsUrl: '',
+  showDemo: true,
+  hiddenDemoIds: [],
 };
 
 export const RENDER_ORIGIN = 'https://nelly-life.onrender.com';
@@ -197,6 +205,13 @@ export function sanitizeSettings(raw: unknown): SiteSettings {
     youtubeUrl: isRealUrl(r.youtubeUrl) ? (r.youtubeUrl as string).trim() : '',
     twitterUrl: isRealUrl(r.twitterUrl) ? (r.twitterUrl as string).trim() : '',
     threadsUrl: isRealUrl(r.threadsUrl) ? (r.threadsUrl as string).trim() : '',
+    // Demo fillers: ON unless the admin explicitly turns them off
+    // (false or 0). A missing key, null, or any other value keeps them on.
+    showDemo: r.showDemo === false || r.showDemo === 0 ? false : true,
+    // Hide-list: only a real array of strings counts; anything else → [].
+    hiddenDemoIds: Array.isArray(r.hiddenDemoIds)
+      ? r.hiddenDemoIds.filter((x): x is string => typeof x === 'string')
+      : [],
   };
 }
 
