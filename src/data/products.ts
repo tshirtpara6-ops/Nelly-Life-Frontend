@@ -28,13 +28,7 @@ export interface Product {
   sizes: string[];
 }
 
-export const WHATSAPP_NUMBER = '8801840385567';
-export const PHONE_DISPLAY = '01840-385567';
-export const EMAIL = 'neylilife@gmail.com';
 export const FACEBOOK_URL = 'https://www.facebook.com/neylilife';
-export const MESSENGER_URL = 'https://m.me/neylilife';
-export const DELIVERY_INSIDE = 80;
-export const DELIVERY_OUTSIDE = 130;
 
 export const PRODUCTS: Product[] = [
   {
@@ -138,8 +132,4 @@ export const CATEGORIES = [...new Set(PRODUCTS.map((p) => p.category))];
 
 export function formatTaka(n: number): string {
   return '৳' + n.toLocaleString('en-IN');
-}
-
-export function productBySlug(slug: string): Product | undefined {
-  return PRODUCTS.find((p) => p.slug === slug);
 }
