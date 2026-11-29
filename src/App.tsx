@@ -650,14 +650,20 @@ function HomeSectionBlock({
     : section.products.slice(0, 10);
   return (
     <section className="mx-auto max-w-6xl px-4 py-3 sm:px-6 md:py-4">
+      {/* Thin eyebrow label only (Jaber, 2026-11-29: keep the thin
+          TOPWEAR / BOTTOMWEAR line, in the gap). The big section title
+          moved ONTO the hero image (bottom, small, light); a section
+          with no hero keeps its name here, small. */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-deep">{section.eyebrow}</p>
-          <h2 className="font-display mt-2 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">
-            <a href="#/shop" className="transition-colors hover:text-royal dark:hover:text-[#0c96fe]">
-              {section.title}
-            </a>
-          </h2>
+          {!hero && (
+            <h2 className="mt-1 text-base font-semibold text-pine dark:text-[#f0f2ed]">
+              <a href="#/shop" className="transition-colors hover:text-royal dark:hover:text-[#0c96fe]">
+                {section.title}
+              </a>
+            </h2>
+          )}
         </div>
       </div>
       {/* 5-column grid (gateway geometry): the big hero takes 2 cols ×
@@ -665,18 +671,31 @@ function HomeSectionBlock({
           thumbs. New Arrivals has no hero — just the thumbs. */}
       <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         {hero && (
-          <a
-            href={`#/product/${hero.slug}`}
-            className="relative col-span-2 block overflow-hidden rounded-md border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24] lg:row-span-2"
-          >
-            <img
-              src={hero.image}
-              alt={lang === 'bn' ? hero.nameBn : hero.name}
-              loading="lazy"
-              decoding="async"
-              className="aspect-square w-full object-contain"
-            />
-          </a>
+          <div className="relative col-span-2 lg:row-span-2">
+            <a
+              href={`#/product/${hero.slug}`}
+              className="relative block overflow-hidden rounded-md border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]"
+            >
+              <img
+                src={hero.image}
+                alt={lang === 'bn' ? hero.nameBn : hero.name}
+                loading="lazy"
+                decoding="async"
+                className="aspect-square w-full object-contain"
+              />
+              {/* Bottom fade so the section name reads on any photo. */}
+              <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/55 to-transparent" />
+            </a>
+            {/* Section name ON the hero image — bottom-left, small and
+                light (Jaber, 2026-11-29, FabriLife screenshot). Tapping
+                it opens the shop. */}
+            <a
+              href="#/shop"
+              className="absolute bottom-3 left-3 z-10 max-w-[85%] truncate text-sm font-medium text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.6)] transition-opacity hover:opacity-85 sm:text-base"
+            >
+              {section.title}
+            </a>
+          </div>
         )}
         {thumbs.map((p) => (
           <HomeThumb key={p.id} product={p} lang={lang} />
