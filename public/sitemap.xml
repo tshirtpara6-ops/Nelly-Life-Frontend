@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Nelly Life shop sitemap. The shop is a hash-routed SPA
+     (#/shop, #/product/…), and crawlers strip URL fragments, so only
+     the root document URL is a real, listable URL — hash URLs would
+     collapse to the root and read as duplicates. Product and category
+     pages are therefore NOT listed here; their discoverability comes
+     from the home page's rendered content, the per-route meta the SPA
+     sets on navigation, and the gateway's links. The real fix for
+     product-level indexing is history (path) routing — see the SEO
+     report. Only same-origin URLs belong in this file. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://nelly-life-six.vercel.app/</loc>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
