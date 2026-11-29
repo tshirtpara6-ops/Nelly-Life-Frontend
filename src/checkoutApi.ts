@@ -6,8 +6,8 @@
 //   classic-pique-cotton-polo, comfort-stretch-chinos,
 //   classic-cotton-panjabi) with matching colour/size. An earlier
 //   comment claiming the new slugs 404'd was stale and is removed.
-// - GET /api/products/:slug returns { product: { id, colors: [
-//   { colorName, sizes: [{ variantId, size }] } ] } }.
+// - GET /api/products/:slug returns { product: { id, price, salePrice,
+//   colors: [ { colorName, sizes: [{ variantId, size, stock }] } ] } }.
 // - POST /api/orders validates every item against the DB
 //   (SELECT ... WHERE pv.id=? AND p.id=?) and throws on unknown ids.
 // This module still resolves IDs AT RUNTIME at checkout time,
@@ -20,12 +20,12 @@
 // be reached.
 //
 // HONEST GAP (server-side, not fixable from the shop): the admin's
-// createOrder charges the settings delivery fee for the district and
-// does NOT apply the free-delivery threshold. The shop shows its own
-// threshold-based totals, but the confirmation below always displays
-// the SERVER's authoritative numbers (subtotal / deliveryCharge /
-// totalAmount from the POST response), so the customer is never shown
-// a total the server will not honour.
+// createOrder applies the free-delivery threshold from Settings — free
+// when freeDeliveryMin > 0 AND subtotal >= min (0 = off, db.ts:2813).
+// The shop mirrors that rule in deliveryFeeFor, and the confirmation
+// below always displays the SERVER's authoritative numbers (subtotal /
+// deliveryCharge / totalAmount from the POST response), so the customer
+// is never shown a total the server will not honour.
 
 import { RENDER_ORIGIN } from './siteSettings';
 
@@ -48,19 +48,50 @@ export interface ResolvedItem {
 export interface MissingItem {
   slug: string;
   name: string;
+  // 'not-in-admin' | 'unreachable' | 'color-not-in-admin' |
+  // 'size-not-in-admin' | 'out-of-stock' | 'insufficient-stock'.
+  // NOTE (Batch C): App.tsx renders every reason with the same generic
+  // copy today — map 'out-of-stock' / 'insufficient-stock' to their own
+  // Bengali text there ("স্টকে নেই — সরিয়ে নিন বা অন্য সাইজ বেছে নিন").
   reason: string;
+}
+
+// A line whose admin price moved after the customer added it to the
+// cart. The order is NOT blocked — the caller (Batch C) warns the
+// customer and the confirmation shows the server's numbers.
+export interface PriceWarning {
+  slug: string;
+  name: string;
+  cartPrice: number;
+  adminPrice: number;
+}
+
+interface AdminSize {
+  variantId?: number;
+  size?: string;
+  // Stock the API already returns per variant (GET /api/products/:slug
+  // → colors[].sizes[]: { variantId, size, stock }).
+  stock?: number;
 }
 
 interface AdminColor {
   colorName?: string;
-  sizes?: { variantId?: number; size?: string }[];
+  sizes?: AdminSize[];
 }
 
 interface AdminProductDetail {
   id?: number;
   slug?: string;
+  // Regular price and the effective sale price (null = no sale). The API
+  // returns salePrice already resolved (null unless 0 <= sale < price).
+  price?: number;
+  salePrice?: number | null;
   colors?: AdminColor[];
 }
+
+// Where the checkout phone is stashed after a successful order, so the
+// Track Order page can prefill it. sessionStorage only — never the URL.
+export const CHECKOUT_PHONE_STORAGE_KEY = 'neyli-checkout-phone';
 
 // Render free sleeps — the first request can take a while to wake it.
 // 30s per request, with a "server waking" state in the UI.
@@ -103,24 +134,36 @@ function norm(s: string): string {
 /**
  * Resolve every cart line to the admin's { productId, variantId }.
  * Returns the resolved items plus any lines that could NOT be matched —
- * the caller must block the order when `missing` is non-empty.
+ * the caller must block the order when `missing` is non-empty — plus
+ * `priceWarnings` for lines whose admin price moved after the customer
+ * added them to the cart (warn only, never block: the confirmation
+ * shows the server's authoritative numbers).
+ *
+ * One GET per DISTINCT slug, in parallel — duplicate lines for the same
+ * product share one request instead of one 30s fetch per cart line.
  */
 export async function resolveCartItems(
   cart: CartLine[],
-): Promise<{ items: ResolvedItem[]; missing: MissingItem[] }> {
+): Promise<{ items: ResolvedItem[]; missing: MissingItem[]; priceWarnings: PriceWarning[] }> {
   const items: ResolvedItem[] = [];
   const missing: MissingItem[] = [];
+  const priceWarnings: PriceWarning[] = [];
+  const slugs = [...new Set(cart.map((line) => line.slug))];
+  const fetched = await Promise.all(
+    slugs.map((slug) =>
+      fetchJson(`${RENDER_ORIGIN}/api/products/${encodeURIComponent(slug)}`),
+    ),
+  );
+  const bySlug = new Map(slugs.map((slug, i) => [slug, fetched[i] as FetchResult]));
   for (const line of cart) {
-    const result = await fetchJson(
-      `${RENDER_ORIGIN}/api/products/${encodeURIComponent(line.slug)}`,
-    );
+    const result = bySlug.get(line.slug);
     // A network/timeout failure is 'unreachable' — never reported as a
     // missing product. Only a real HTTP 404 means 'not-in-admin'.
-    if (result.status !== 'ok') {
+    if (!result || result.status !== 'ok') {
       missing.push({
         slug: line.slug,
         name: line.name,
-        reason: result.status === 'not-found' ? 'not-in-admin' : 'unreachable',
+        reason: result?.status === 'not-found' ? 'not-in-admin' : 'unreachable',
       });
       continue;
     }
@@ -134,11 +177,13 @@ export async function resolveCartItems(
       continue;
     }
     const colors = Array.isArray(product.colors) ? product.colors : [];
-    // Match the customer's colour; if the admin product has exactly one
-    // colour, that is the colour (same product either way).
+    // Match the customer's colour exactly (case-insensitive). The
+    // single-colour fallback applies ONLY when the cart has no colour
+    // at all — a stale/tampered colour must never silently resolve to
+    // the admin's colour while the summary shows the customer's.
     const color =
       colors.find((c) => norm(c.colorName ?? '') === norm(line.color)) ??
-      (colors.length === 1 ? colors[0] : undefined);
+      (line.color.trim() === '' && colors.length === 1 ? colors[0] : undefined);
     const size = color?.sizes?.find((s) => norm(s.size ?? '') === norm(line.size));
     if (!color || !size || typeof size.variantId !== 'number') {
       missing.push({
@@ -148,9 +193,37 @@ export async function resolveCartItems(
       });
       continue;
     }
+    // Stock the API already returns — block here instead of failing at
+    // Place Order: 0 stock, or fewer in stock than the customer wants.
+    const stock = typeof size.stock === 'number' ? size.stock : undefined;
+    if (stock !== undefined && stock <= 0) {
+      missing.push({ slug: line.slug, name: line.name, reason: 'out-of-stock' });
+      continue;
+    }
+    if (stock !== undefined && line.qty > stock) {
+      missing.push({ slug: line.slug, name: line.name, reason: 'insufficient-stock' });
+      continue;
+    }
+    // Price drift: the admin's effective price is the sale price when
+    // one is set (0 <= sale < regular, same rule as the server), else
+    // the regular price. Warn when it differs from the cart snapshot.
+    const regular = typeof product.price === 'number' ? product.price : undefined;
+    const sale = typeof product.salePrice === 'number' ? product.salePrice : undefined;
+    const adminPrice =
+      sale !== undefined && regular !== undefined && sale >= 0 && sale < regular
+        ? sale
+        : regular;
+    if (adminPrice !== undefined && adminPrice !== line.price) {
+      priceWarnings.push({
+        slug: line.slug,
+        name: line.name,
+        cartPrice: line.price,
+        adminPrice,
+      });
+    }
     items.push({ productId: product.id, variantId: size.variantId, quantity: line.qty });
   }
-  return { items, missing };
+  return { items, missing, priceWarnings };
 }
 
 export interface OrderInput {
@@ -177,11 +250,155 @@ export interface PlacedOrder {
   district: string;
 }
 
+// Idempotency (H-P1-1, re-fixed 2026-11-30): ONE key per distinct
+// order, reused across retries AND across a full resubmit of the
+// identical order. The fingerprint is built from the resolved items
+// (productId/variantId/qty — the canonical form of the cart's
+// slug+colour+size+qty, mapped 1:1 by resolveCartItems) plus the phone,
+// delivery address, district, payment method and, for bKash/Nagad, the
+// transaction id / sender number. A retry after a timeout abort
+// therefore re-sends the SAME key and the server returns the existing
+// order instead of creating a second one.
+//
+// ROOT CAUSE of the live-test duplicate (NL-100388, 2026-11-29): the
+// old code kept the key only in module memory and CLEARED it on
+// success, so a full resubmit after a successful order (cart cleared
+// by App.tsx, same items re-added) generated a FRESH key and the
+// server's UNIQUE(idempotency_key) check never saw a match. The key
+// is therefore now persisted in sessionStorage together with the
+// fingerprint and the placed-at time, and is NOT cleared on success.
+// Reuse is time-boxed to 10 minutes — the same window as the
+// server-side duplicate guard in db.ts createOrder, which is the
+// authoritative defence (the shop is stateless across reloads). After
+// 10 minutes the same fingerprint gets a fresh key, so a genuine
+// repeat purchase later is never swallowed; a changed fingerprint
+// (different cart/customer/address/payment) always gets a fresh key.
+// On failure the key is KEPT (placedAt stays null), so the next retry
+// — even after a reload — reuses it.
+const IDEMPOTENCY_REUSE_WINDOW_MS = 10 * 60 * 1000;
+const LAST_ORDER_STORAGE_KEY = 'neyli-last-placed-order';
+
+interface PersistedOrderKey {
+  fingerprint: string;
+  key: string;
+  placedAt: number | null;
+}
+
+let lastOrderFingerprint: string | null = null;
+let lastIdempotencyKey: string | null = null;
+let lastOrderPlacedAt: number | null = null;
+
+function readPersistedOrderKey(): PersistedOrderKey | null {
+  try {
+    const raw = sessionStorage.getItem(LAST_ORDER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedOrderKey>;
+    if (typeof parsed.fingerprint !== 'string' || typeof parsed.key !== 'string') return null;
+    return {
+      fingerprint: parsed.fingerprint,
+      key: parsed.key,
+      placedAt: typeof parsed.placedAt === 'number' ? parsed.placedAt : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistOrderKey(entry: PersistedOrderKey): void {
+  lastOrderFingerprint = entry.fingerprint;
+  lastIdempotencyKey = entry.key;
+  lastOrderPlacedAt = entry.placedAt;
+  try {
+    sessionStorage.setItem(LAST_ORDER_STORAGE_KEY, JSON.stringify(entry));
+  } catch {
+    // storage unavailable — the in-memory key still covers this session
+  }
+}
+
+function idempotencyKeyFor(fingerprint: string): string {
+  const now = Date.now();
+  const freshWithinWindow = (placedAt: number | null) =>
+    placedAt === null || now - placedAt <= IDEMPOTENCY_REUSE_WINDOW_MS;
+  if (
+    fingerprint === lastOrderFingerprint &&
+    lastIdempotencyKey &&
+    freshWithinWindow(lastOrderPlacedAt)
+  ) {
+    return lastIdempotencyKey;
+  }
+  const persisted = readPersistedOrderKey();
+  if (
+    persisted &&
+    persisted.fingerprint === fingerprint &&
+    freshWithinWindow(persisted.placedAt)
+  ) {
+    lastOrderFingerprint = persisted.fingerprint;
+    lastIdempotencyKey = persisted.key;
+    lastOrderPlacedAt = persisted.placedAt;
+    return persisted.key;
+  }
+  const key = `shop-${now}-${Math.random().toString(36).slice(2, 10)}`;
+  // Persist immediately (placedAt null = not yet placed): a timeout /
+  // reload before the order lands still retries with the same key.
+  persistOrderKey({ fingerprint, key, placedAt: null });
+  return key;
+}
+
+function recordPlacedOrder(fingerprint: string, key: string): void {
+  persistOrderKey({ fingerprint, key, placedAt: Date.now() });
+}
+
+/**
+ * Map a server error string to a user-safe Bengali message. Only the
+ * exact strings the order route actually returns are mapped (route
+ * validation in server.ts + createOrder errors in db.ts) — note there
+ * is NO "payment method not available" string on the server; the real
+ * one is 'Invalid payment method selected.'. Anything unknown throws
+ * the generic code 'order-failed' (App.tsx renders its generic message
+ * for that code) — never show a raw English server string verbatim.
+ * NOTE (Batch C): the App.tsx-side mapping to t.* keys belongs there.
+ */
+function mapOrderError(raw: string | undefined): string {
+  const msg = (raw ?? '').trim();
+  if (!msg) return 'order-failed';
+  if (msg === 'This size is currently out of stock.')
+    return 'এই সাইজটি এখন স্টকে নেই। কার্ট থেকে সরিয়ে অন্য সাইজ বেছে নিন।';
+  if (msg.startsWith('Only ') && msg.includes('unit(s) available'))
+    return 'এই সাইজের যথেষ্ট স্টক নেই। পরিমাণ কমিয়ে আবার চেষ্টা করুন।';
+  if (msg.startsWith('Maximum available stock'))
+    return 'এই সাইজের স্টক ইতিমধ্যেই আপনার ব্যাগে আছে — আর যোগ করা যাচ্ছে না।';
+  if (msg === 'Selected product variant is unavailable.')
+    return 'এই পণ্যের ভ্যারিয়েন্টটি এখন আর পাওয়া যাচ্ছে না। কার্ট থেকে সরিয়ে আবার চেষ্টা করুন।';
+  if (msg === 'Selected color and size combination is invalid.')
+    return 'রং ও সাইজের এই সমন্বয়টি সঠিক নয়। কার্ট থেকে সরিয়ে আবার বেছে নিন।';
+  if (msg === 'Please enter a valid customer name.') return 'সঠিক নাম দিন।';
+  if (msg === 'Please enter a valid mobile number.') return 'সঠিক মোবাইল নম্বর দিন।';
+  if (msg === 'Please enter a complete delivery address.') return 'সম্পূর্ণ ঠিকানা দিন।';
+  if (msg === 'Please select your delivery district / area.') return 'জেলা / এলাকা দিন।';
+  if (msg === 'Invalid payment method selected.')
+    return 'পেমেন্ট মাধ্যমটি সঠিক নয়। আবার বেছে নিন।';
+  if (msg === 'Your cart is empty.') return 'কার্ট খালি — আগে কিছু যোগ করুন।';
+  return 'order-failed';
+}
+
 export async function placeOrder(input: OrderInput): Promise<PlacedOrder> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  // Same fingerprint → same key, so a retry after a timeout re-sends
+  // the key the server may already have honoured.
+  const fingerprint = JSON.stringify({
+    phone: input.customerPhone,
+    address: input.deliveryAddress,
+    district: input.district,
+    paymentMethod: input.paymentMethod,
+    senderNumber: input.paymentMethod === 'COD' ? undefined : input.senderNumber?.trim(),
+    transactionId: input.paymentMethod === 'COD' ? undefined : input.transactionId?.trim().toLowerCase(),
+    items: input.items,
+  });
+  const idempotencyKey = idempotencyKeyFor(fingerprint);
+  let res: Response;
   try {
-    const res = await fetch(`${RENDER_ORIGIN}/api/orders`, {
+    res = await fetch(`${RENDER_ORIGIN}/api/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -193,23 +410,41 @@ export async function placeOrder(input: OrderInput): Promise<PlacedOrder> {
         senderNumber: input.paymentMethod === 'COD' ? undefined : input.senderNumber,
         transactionId: input.paymentMethod === 'COD' ? undefined : input.transactionId,
         orderNotes: input.orderNotes || undefined,
-        // One idempotency key per submit, so a double-tap cannot double-order.
-        idempotencyKey: `shop-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        idempotencyKey,
         items: input.items,
       }),
       signal: ctrl.signal,
     });
-    const data = (await res.json().catch(() => null)) as {
-      order?: PlacedOrder;
-      error?: string;
-    } | null;
-    if (!res.ok || !data?.order?.orderCode) {
-      throw new Error(data?.error || 'order-failed');
-    }
-    return data.order;
+  } catch {
+    // Network failure / timeout abort: the order may or may not have
+    // been created — keep the key (never clear it here) so the retry
+    // reuses it, and report the generic failure, never a raw English
+    // fetch error verbatim.
+    throw new Error('order-failed');
   } finally {
     clearTimeout(timer);
   }
+  const data = (await res.json().catch(() => null)) as {
+    order?: PlacedOrder;
+    error?: string;
+  } | null;
+  if (!res.ok || !data?.order?.orderCode) {
+    // Mapped Bengali message, or 'order-failed' for anything unknown.
+    // The key stays set on this failure path so a retry reuses it.
+    throw new Error(mapOrderError(data?.error));
+  }
+  // Do NOT clear the key on success (old bug): record the placed order
+  // so an identical full resubmit within 10 minutes reuses this key
+  // and the server returns this same order instead of a second one.
+  recordPlacedOrder(fingerprint, idempotencyKey);
+  // Stash the checkout phone (session only, never in the URL) so the
+  // Track Order page can prefill it after the route change.
+  try {
+    sessionStorage.setItem(CHECKOUT_PHONE_STORAGE_KEY, input.customerPhone);
+  } catch {
+    // storage unavailable — the track form just stays empty
+  }
+  return data.order;
 }
 
 export interface OrderConfirmation {
