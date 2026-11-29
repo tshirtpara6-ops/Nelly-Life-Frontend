@@ -5,6 +5,7 @@ import chinosKhaki from '../assets/images/chinos_khaki.jpg';
 import panjabiCream from '../assets/images/panjabi_cream.jpg';
 import { DEMO_PRODUCTS } from './demoProducts';
 import type { SiteSettings } from '../siteSettings';
+import type { LiveCatalogue } from '../liveProducts';
 
 export interface ProductColor {
   name: string;
@@ -175,6 +176,55 @@ export const PRODUCTS: Product[] = [
 
 export const CATEGORIES = [...new Set(PRODUCTS.map((p) => p.category))];
 
+/**
+ * True-colour swatch for a colour NAME. Neither the built-in data nor
+ * the admin API carries a hex value — only names — so this is a curated
+ * map: exact matches for the shop's own colours first (Deep Navy is
+ * the brand pine #0B2A4A; Classic White is pure white, Sky Blue the
+ * pale blue of the linen shirt, Khaki and Cream matched to the photos),
+ * then keyword matches for common admin colours ("navy" before "blue",
+ * "sky blue" before "blue"). Returns undefined for an unknown name —
+ * the selector then falls back to the colour's own photo as the swatch
+ * background (always the true colour, never a guessed one).
+ */
+export function colorHex(name: string): string | undefined {
+  const n = name.trim().toLowerCase();
+  const exact: Record<string, string> = {
+    'classic white': '#ffffff',
+    'sky blue': '#8fbcd4',
+    'deep navy': '#0b2a4a',
+    khaki: '#c3b091',
+    cream: '#f3ead3',
+  };
+  if (exact[n]) return exact[n];
+  const keywords: Array<[RegExp, string]> = [
+    [/sky|aqua|light blue/, '#8fbcd4'],
+    [/navy|midnight/, '#0b2a4a'],
+    [/royal|bright blue/, '#0c63e5'],
+    [/blue/, '#2563eb'],
+    [/maroon|wine/, '#7f1d2d'],
+    [/red/, '#dc2626'],
+    [/pink/, '#f9a8d4'],
+    [/purple|lavender|violet/, '#7c3aed'],
+    [/teal/, '#0d9488'],
+    [/green/, '#15803d'],
+    [/olive/, '#6b7c3f'],
+    [/yellow|mustard/, '#facc15'],
+    [/orange/, '#f97316'],
+    [/gold/, '#d4af37'],
+    [/brown|chocolate|coffee/, '#8b5e3c'],
+    [/beige/, '#e7dcc3'],
+    [/cream|off white|ivory/, '#f3ead3'],
+    [/white/, '#ffffff'],
+    [/grey|gray|ash/, '#9aa0a6'],
+    [/black|charcoal/, '#1d1f24'],
+  ];
+  for (const [re, hex] of keywords) {
+    if (re.test(n)) return hex;
+  }
+  return undefined;
+}
+
 export function formatTaka(n: number): string {
   return '৳' + n.toLocaleString('en-IN');
 }
@@ -183,13 +233,72 @@ export function productBySlug(slug: string): Product | undefined {
   return [...PRODUCTS, ...DEMO_PRODUCTS].find((p) => p.slug === slug);
 }
 
-/** The products the storefront shows: the 5 real products PLUS the demo
-    fillers, filtered by the admin settings — demos show only while
-    site.showDemo is true, and any demoId in site.hiddenDemoIds is
-    hidden. Real products are never filtered. This merged list is what
-    Home, Shop, productBySlug (via App) and related-products use. */
-export function visibleProducts(site: SiteSettings): Product[] {
-  if (!site.showDemo) return PRODUCTS;
+/** Categories present in a product list, in first-appearance order —
+    so a category Jaber adds in admin (with a live product in it)
+    appears in the Home category links and the Shop filters without a
+    rebuild. Built-in-only fallback is CATEGORIES below. */
+export function categoriesOf(products: Product[]): string[] {
+  return [...new Set(products.map((p) => p.category))];
+}
+
+/**
+ * Merge the live admin catalogue over the built-in real products.
+ * - A built-in slug also present in admin keeps its built-in Bengali
+ *   text / colours / sizes / gallery (the admin API carries no Bengali
+ *   text) but takes the admin's effective price, compare-at, featured
+ *   and isNew flags — admin is the price truth.
+ * - An admin slug NOT built-in is appended as a full live product
+ *   (real, never demo), in API order (featured first, then newest).
+ * - Dedupe is by lower-cased slug. Built-in products are NEVER removed
+ *   by this merge: if admin unpublishes/deletes one, it stays visible
+ *   from the built-in list until someone removes it from the code —
+ *   deliberate, so a bad/empty admin response can never blank the shop.
+ */
+export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null): Product[] {
+  if (!live) return base;
+  const merged = base.map((p) => {
+    const sync = live.priceSync[p.slug.toLowerCase()];
+    if (!sync) return p;
+    // Identity preservation: when the admin values are identical to
+    // the built-in ones, return the SAME object — otherwise every
+    // background fetch landing would change the product reference and
+    // reset a customer's colour/size/qty selection on the product
+    // page (ProductDetail resets on [product] change).
+    if (
+      sync.price === p.price &&
+      sync.compareAt === p.compareAt &&
+      sync.featured === !!p.featured &&
+      sync.isNew === !!p.isNew
+    ) {
+      return p;
+    }
+    return {
+      ...p,
+      price: sync.price,
+      compareAt: sync.compareAt,
+      featured: sync.featured,
+      isNew: sync.isNew,
+    };
+  });
+  const known = new Set(merged.map((p) => p.slug.toLowerCase()));
+  const fresh = live.fresh.filter((p) => !known.has(p.slug.toLowerCase()));
+  return [...merged, ...fresh];
+}
+
+/** The built-in real products, merged with the live admin catalogue. */
+export function realProducts(live?: LiveCatalogue | null): Product[] {
+  return mergeLiveProducts(PRODUCTS, live);
+}
+
+/** The products the storefront shows: the real products (built-in +
+    live admin products) PLUS the demo fillers, filtered by the admin
+    settings — demos show only while site.showDemo is true, and any
+    demoId in site.hiddenDemoIds is hidden. Real products are never
+    filtered. This merged list is what Home, Shop, productBySlug (via
+    App) and related-products use. */
+export function visibleProducts(site: SiteSettings, live?: LiveCatalogue | null): Product[] {
+  const real = realProducts(live);
+  if (!site.showDemo) return real;
   const hidden = new Set(site.hiddenDemoIds);
-  return [...PRODUCTS, ...DEMO_PRODUCTS.filter((p) => p.demoId && !hidden.has(p.demoId))];
+  return [...real, ...DEMO_PRODUCTS.filter((p) => p.demoId && !hidden.has(p.demoId))];
 }
