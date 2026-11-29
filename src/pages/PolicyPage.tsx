@@ -55,6 +55,13 @@ export function PolicyPage({
           ? `${site.storeName}-${t.policy_shippingP1Suffix}`
           : `Orders placed on ${site.storeName} ${t.policy_shippingP1Suffix}`,
         `${t.policy_shippingP2Prefix} ${formatTaka(site.deliveryChargeInside)} ${t.policy_shippingP2Mid} ${formatTaka(site.deliveryChargeOutside)}${t.policy_shippingP2Suffix}`,
+        // Free delivery over the threshold — shown only when the
+        // threshold is actually on (min > 0; 0 = off on the server).
+        ...(site.freeDeliveryMin > 0
+          ? [
+              `${t.policy_shippingFreePrefix} ${formatTaka(site.freeDeliveryMin)} ${t.policy_shippingFreeSuffix}`,
+            ]
+          : []),
         t.policy_shippingP3,
       ],
     },
