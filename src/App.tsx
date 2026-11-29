@@ -649,7 +649,7 @@ function HomeSectionBlock({
     ? section.products.filter((p) => p.slug !== hero.slug).slice(0, 6)
     : section.products.slice(0, 10);
   return (
-    <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6 md:py-8">
+    <section className="mx-auto max-w-6xl px-4 py-3 sm:px-6 md:py-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-deep">{section.eyebrow}</p>
