@@ -287,20 +287,6 @@ export default function App() {
         )}
       </main>
       <Footer t={t} lang={lang} site={site} />
-      {/* Sticky cart button: always reachable on mobile, shows count + total. */}
-      {cartCount > 0 && !cartOpen && route.view !== 'checkout' && (
-        <button
-          onClick={() => setCartOpen(true)}
-          aria-label={t.yourCart}
-          className="fixed bottom-5 right-5 z-40 inline-flex min-h-14 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-white shadow-lg shadow-accent/30 hover:bg-accent-deep"
-        >
-          <ShoppingBag size={20} />
-          <span className="grid h-6 min-w-6 place-items-center rounded-full bg-white px-1 text-sm font-bold text-accent-deep">
-            {cartCount}
-          </span>
-          <span className="taka">{formatTaka(total)}</span>
-        </button>
-      )}
       <CartDrawer
         open={cartOpen}
         onClose={() => setCartOpen(false)}
