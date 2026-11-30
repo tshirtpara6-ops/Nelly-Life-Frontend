@@ -48,13 +48,16 @@ export interface Product {
       hero uses the first featured real product, falling back to the
       section's first real product when none is flagged. */
   featured?: boolean;
-  /** Demo filler (src/data/demoProducts.ts) — fills the home page and
-      shop grid so the site looks full. NEVER real stock: its cart/order
-      buttons are inert (demo guard in App.tsx addToCart / buyNow) and
-      checkout can never resolve a demo slug in the admin. The word
-      "demo" never appears on the storefront. */
+  /** Demo product (Jaber, 2026-11-30): ALL currently existing content
+      is demo — the 5 built-in products AND the demo fillers
+      (src/data/demoProducts.ts). A product Jaber adds via admin is
+      NEVER demo (admin isDemo flag, liveProducts.ts). Demo products
+      are orderable ONLY while Developer Mode is ON; in live mode
+      (OFF) their cart/order buttons are inert (demo guard in App.tsx
+      addToCart / buyNow) and checkout refuses them (checkoutApi.ts).
+      The word "demo" never appears on the storefront. */
   demo?: boolean;
-  /** Demo catalogue id, e.g. "demo-tee-white" — also the slug. */
+  /** Demo catalogue id — the slug (e.g. "premium-combed-cotton-tee"). */
   demoId?: string;
   fabric: string;
   fabricBn: string;
@@ -78,6 +81,8 @@ export const PRODUCTS: Product[] = [
     group: 'topwear',
     isNew: true,
     featured: true,
+    demo: true,
+    demoId: 'premium-combed-cotton-tee',
     fabric: '100% Combed Cotton · 180 GSM',
     fabricBn: '১০০% কম্বড কটন · ১৮০ জিএসএম',
     detail:
@@ -100,6 +105,8 @@ export const PRODUCTS: Product[] = [
     group: 'topwear',
     isNew: true,
     featured: true,
+    demo: true,
+    demoId: 'breathable-linen-casual-shirt',
     fabric: '100% Linen',
     fabricBn: '১০০% লিনেন',
     detail:
@@ -121,6 +128,8 @@ export const PRODUCTS: Product[] = [
     price: 1450,
     group: 'topwear',
     featured: true,
+    demo: true,
+    demoId: 'classic-pique-cotton-polo',
     fabric: '100% Pique Cotton · 220 GSM',
     fabricBn: '১০০% পিকে কটন · ২২০ জিএসএম',
     detail:
@@ -141,6 +150,8 @@ export const PRODUCTS: Product[] = [
     categoryBn: 'ট্রাউজার',
     price: 1950,
     group: 'bottomwear',
+    demo: true,
+    demoId: 'comfort-stretch-chinos',
     fabric: '97% Cotton / 3% Spandex',
     fabricBn: '৯৭% কটন / ৩% স্প্যানডেক্স',
     detail:
@@ -161,6 +172,8 @@ export const PRODUCTS: Product[] = [
     categoryBn: 'পাঞ্জাবি',
     price: 2450,
     group: 'traditional',
+    demo: true,
+    demoId: 'classic-cotton-panjabi',
     fabric: '100% Cotton',
     fabricBn: '১০০% কটন',
     detail:
@@ -242,13 +255,18 @@ export function categoriesOf(products: Product[]): string[] {
 }
 
 /**
- * Merge the live admin catalogue over the built-in real products.
+ * Merge the live admin catalogue over the built-in products.
  * - A built-in slug also present in admin keeps its built-in Bengali
  *   text / colours / sizes / gallery (the admin API carries no Bengali
  *   text) but takes the admin's effective price, compare-at, featured
  *   and isNew flags — admin is the price truth.
  * - An admin slug NOT built-in is appended as a full live product
- *   (real, never demo), in API order (featured first, then newest).
+ *   (real unless the admin flags it isDemo — liveProducts.ts), in API
+ *   order (featured first, then newest).
+ * - A built-in slug also present in admin takes the admin's isDemo
+ *   flag when the admin sends one (boolean): admin is the truth for
+ *   that slug — a built-in flagged isDemo:false in admin becomes real.
+ *   When the admin sends no isDemo, the built-in flag is kept.
  * - Dedupe is by lower-cased slug. Built-in products are NEVER removed
  *   by this merge: if admin unpublishes/deletes one, it stays visible
  *   from the built-in list until someone removes it from the code —
@@ -259,6 +277,9 @@ export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null):
   const merged = base.map((p) => {
     const sync = live.priceSync[p.slug.toLowerCase()];
     if (!sync) return p;
+    // Admin isDemo (when sent as a boolean) overrides the built-in
+    // demo flag for this slug; otherwise the built-in flag stands.
+    const demo = typeof sync.isDemo === 'boolean' ? sync.isDemo : !!p.demo;
     // Identity preservation: when the admin values are identical to
     // the built-in ones, return the SAME object — otherwise every
     // background fetch landing would change the product reference and
@@ -268,7 +289,8 @@ export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null):
       sync.price === p.price &&
       sync.compareAt === p.compareAt &&
       sync.featured === !!p.featured &&
-      sync.isNew === !!p.isNew
+      sync.isNew === !!p.isNew &&
+      demo === !!p.demo
     ) {
       return p;
     }
@@ -278,6 +300,7 @@ export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null):
       compareAt: sync.compareAt,
       featured: sync.featured,
       isNew: sync.isNew,
+      demo,
     };
   });
   const known = new Set(merged.map((p) => p.slug.toLowerCase()));
@@ -285,20 +308,27 @@ export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null):
   return [...merged, ...fresh];
 }
 
-/** The built-in real products, merged with the live admin catalogue. */
+/** The built-in products merged with the live admin catalogue — RAW
+    merge, NO mode filtering. visibleProducts() is the mode-aware entry
+    point every view resolves against; use this only when the unfiltered
+    merge is really what is needed. */
 export function realProducts(live?: LiveCatalogue | null): Product[] {
   return mergeLiveProducts(PRODUCTS, live);
 }
 
-/** The products the storefront shows: the real products (built-in +
-    live admin products) PLUS the demo fillers, filtered by the admin
-    settings — demos show only while site.showDemo is true, and any
-    demoId in site.hiddenDemoIds is hidden. Real products are never
-    filtered. This merged list is what Home, Shop, productBySlug (via
-    App) and related-products use. */
+/** The products the storefront shows — MODE-EXCLUSIVE (Jaber,
+    2026-11-30). The merged list (built-ins + live admin products) is
+    partitioned by the demo flag, and the demo fillers join the demo
+    side:
+    - Developer Mode ON → ONLY demos (the 5 built-ins + DEMO_PRODUCTS);
+      real products are HIDDEN, not converted to demo.
+    - Developer Mode OFF → ONLY real products (demo falsy); every demo
+      is hidden everywhere.
+    There is no per-item hide anymore. This merged list is what Home,
+    Shop, productBySlug (via App) and related-products use. */
 export function visibleProducts(site: SiteSettings, live?: LiveCatalogue | null): Product[] {
-  const real = realProducts(live);
-  if (!site.showDemo) return real;
-  const hidden = new Set(site.hiddenDemoIds);
-  return [...real, ...DEMO_PRODUCTS.filter((p) => p.demoId && !hidden.has(p.demoId))];
+  const merged = mergeLiveProducts(PRODUCTS, live);
+  const demos = [...merged.filter((p) => p.demo), ...DEMO_PRODUCTS];
+  if (site.developerMode) return demos;
+  return merged.filter((p) => !p.demo);
 }
