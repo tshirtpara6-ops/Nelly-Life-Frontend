@@ -144,8 +144,10 @@ export default function CheckoutView({
     }
 
     // 1) Resolve admin product/variant IDs at runtime — never fake IDs.
+    // Demo lines are refused inside resolveCartItems while Developer
+    // Mode is OFF (reason 'demo', rendered in the "gone" group below).
     setBusy('resolving');
-    const { items, missing: miss } = await resolveCartItems(cart);
+    const { items, missing: miss } = await resolveCartItems(cart, site.developerMode);
     if (miss.length > 0) {
       setMissing(miss);
       setBusy('idle');
@@ -287,7 +289,8 @@ export default function CheckoutView({
   // Missing items, grouped by reason (P1-17 / H-P2-1): a network failure
   // is NOT "not in admin", and a gone colour/size is not a missing
   // product — each group gets its own honest message. Anything that is
-  // neither unreachable nor an option problem falls in the "gone" group.
+  // neither unreachable nor an option problem falls in the "gone" group
+  // — including 'demo' (a demo line blocked while Developer Mode is OFF).
   const missingUnreachable = missing.filter((m) => m.reason === 'unreachable');
   const missingOption = missing.filter((m) => m.reason === 'color-not-in-admin' || m.reason === 'size-not-in-admin');
   const missingGone = missing.filter(
