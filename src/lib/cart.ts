@@ -12,6 +12,11 @@ export interface CartItem {
   price: number;
   image: string;
   qty: number;
+  /** True when the line is a demo product, set at add time from
+      p.demo. Checkout refuses demo lines while Developer Mode is OFF
+      (checkoutApi.ts) — so a cart kept from a dev-ON visit can never
+      order a demo once the mode flips OFF. */
+  demo?: boolean;
 }
 
 // Per-line quantity cap (P3-7): the static catalogue carries no live
