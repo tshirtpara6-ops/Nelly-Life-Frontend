@@ -29,6 +29,7 @@ import {
 import type { Lang } from '../i18n';
 import { CHECKOUT_PHONE_STORAGE_KEY } from '../checkoutApi';
 import { formatTaka } from '../data/products';
+import { sizedImage } from '../lib/cloudinary';
 import {
   cancelTrackedOrder,
   formatTrackDate,
@@ -650,10 +651,11 @@ export function TrackOrderPage({
                     <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg border border-line bg-stone dark:border-[#2e3237] dark:bg-[#26292e]">
                       {item.productImage && /^https?:\/\//.test(item.productImage) ? (
                         <img
-                          src={item.productImage}
+                          src={sizedImage(item.productImage, 600)}
                           alt={item.productName}
                           className="h-full w-full object-contain"
                           loading="lazy"
+                          decoding="async"
                           onError={(e) => {
                             (e.target as HTMLImageElement).style.display = 'none';
                           }}
