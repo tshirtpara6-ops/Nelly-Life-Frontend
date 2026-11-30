@@ -26,8 +26,6 @@ import { STRINGS, type Lang } from './i18n';
 import {
   categoriesOf,
   formatTaka,
-  PRODUCTS,
-  realProducts,
   visibleProducts,
   type Audience,
   type Product,
@@ -36,7 +34,7 @@ import {
 import { DEMO_HERO_BANNER } from './data/demoProducts';
 import {
   deliveryFeeFor,
-  GATEWAY_URL,
+  gatewayUrl,
   RENDER_ORIGIN,
   useSiteSettings,
   type SiteSettings,
@@ -158,21 +156,22 @@ export default function App() {
   const freeDelivery = subtotal > 0 && subtotal >= site.freeDeliveryMin;
   const total = subtotal + deliveryFee;
 
-  // DEMO BUTTON RULE (Jaber, 2026-11-29): demo fillers show the same
-  // cart/order buttons as real products, but pressing one does NOTHING —
+  // DEMO BUTTON RULE (Jaber, 2026-11-30, mode-exclusive): demo products
+  // are FULLY orderable while Developer Mode is ON — they ARE the whole
+  // catalogue then, with full realistic checkout and no "not available"
+  // note. When it is OFF (live), pressing a demo button does NOTHING —
   // no cart change, no drawer, no checkout, no network call, no order.
   // The guard sits at the TOP of both handlers, before any state change.
-  // Demo press feedback (P2-20): demo fillers show the same buttons as
-  // real products, but tapping one does nothing — now the customer sees
-  // a brief "not available yet" note instead of silence. No "demo"
-  // label anywhere the customer can see.
+  // Demo press feedback (P2-20): in live mode a demo tap shows a brief
+  // "not available yet" note instead of silence. No "demo" label
+  // anywhere the customer can see.
   const flagDemoNote = (p: Product) => {
     setDemoNote(p.slug);
     window.setTimeout(() => setDemoNote(''), 2500);
   };
 
   function addToCart(p: Product, color: ProductColor, size: string, qty = 1) {
-    if (p.demo) {
+    if (p.demo && !site.developerMode) {
       flagDemoNote(p);
       return;
     }
@@ -198,6 +197,9 @@ export default function App() {
           price: p.price,
           image: p.image,
           qty: Math.min(MAX_QTY_PER_LINE, qty),
+          // Demo flag rides with the line so checkout can refuse it if
+          // Developer Mode flips OFF before the order is placed.
+          demo: p.demo === true,
         },
       ];
     });
@@ -207,7 +209,7 @@ export default function App() {
   }
 
   function buyNow(p: Product, color: ProductColor, size: string, qty = 1) {
-    if (p.demo) {
+    if (p.demo && !site.developerMode) {
       flagDemoNote(p);
       return;
     }
@@ -241,7 +243,7 @@ export default function App() {
      Open Graph, JSON-LD) from the admin SEO records baked in at build
      time (src/lib/seo.ts). Runs on every route change; the static
      index.html already carries the home meta for crawlers. */
-  const heroImage = site.heroImageUrl || (site.showDemo ? DEMO_HERO_BANNER : undefined);
+  const heroImage = site.heroImageUrl || (site.developerMode ? DEMO_HERO_BANNER : undefined);
   useEffect(() => {
     applyPageSeo(seoForRoute(route, product, visible, heroImage));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -408,7 +410,7 @@ function Header({
             wordmark in dark mode. One line always: the link never wraps
             and the image never shrinks, so "Neyli Life" stays whole on
             phones; the header controls shrink instead (see below). */}
-        <a href={GATEWAY_URL} className="flex shrink-0 items-center whitespace-nowrap" onClick={() => setMobileNav(false)}>
+        <a href={gatewayUrl()} className="flex shrink-0 items-center whitespace-nowrap" onClick={() => setMobileNav(false)}>
           <img
             src={dark ? './assets/aistudio/nylilife_for_dark_footer.svg' : './assets/aistudio/nylilifebg_for_light_b_7d91a838.svg'}
             alt="Neyli Life"
@@ -416,7 +418,7 @@ function Header({
           />
         </a>
         <nav className="ml-6 hidden items-center gap-6 text-sm font-medium lg:flex">
-          <a href={GATEWAY_URL} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
+          <a href={gatewayUrl()} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
           <a href="#/shop" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.shop}</a>
           {!isCheckout && (
             <>
@@ -464,7 +466,7 @@ function Header({
       {mobileNav && (
         <nav className="border-t border-line bg-stone px-4 py-3 dark:border-[#2e3237] dark:bg-[#1d1f24] lg:hidden">
           <div className="flex flex-col gap-1 text-base font-medium">
-            <a href={GATEWAY_URL} onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.home}</a>
+            <a href={gatewayUrl()} onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.home}</a>
             <a href="#/shop" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.shop}</a>
             {!isCheckout && (
               <>
@@ -494,7 +496,22 @@ function Home({
   site: SiteSettings;
   live: LiveCatalogue;
 }) {
-  const hero = PRODUCTS[0];
+  // Hero image — MODE-EXCLUSIVE (Jaber, 2026-11-30): Jaber's own
+  // heroImageUrl always wins; otherwise the demo hero banner while
+  // Developer Mode is ON; while OFF, the first VISIBLE (real) product's
+  // photo. When there is no visible product at all (OFF + zero real
+  // products — the current state), the hero degrades to the plain
+  // navy brand-color block: never a crash, never a broken image, and
+  // never a hidden demo's photo.
+  const visible = visibleProducts(site, live);
+  const heroProduct = visible[0];
+  const heroSrc =
+    site.heroImageUrl || (site.developerMode ? DEMO_HERO_BANNER : heroProduct?.gallery[0]);
+  // "Why Neyli Life" photo — the linen shirt while it is visible, else
+  // the first visible product; nothing when nothing is visible, so a
+  // hidden demo's photo/link can never show in live mode.
+  const whyProduct =
+    visible.find((p) => p.slug === 'breathable-linen-casual-shirt') ?? heroProduct;
   return (
     <>
       {/* The one and only main hero — FabriLife model, as Jaber decided
@@ -502,22 +519,26 @@ function Home({
           on the image. Same as the gateway hero: the image is a link to
           the shop, two small Apple-style pill buttons at the bottom
           centre. The hero banner keeps object-cover (only product photos
-          are object-contain — never cropped).
-          Image priority: Jaber's own heroImageUrl always wins; otherwise
-          the demo hero banner while demos are on; when demos are off and
-          no heroImageUrl is set, the fallback is the first product's photo. */}
+          are object-contain — never cropped). */}
       <section className="relative">
         <a href="#/shop" className="block">
-          <img
-            src={site.heroImageUrl || (site.showDemo ? DEMO_HERO_BANNER : hero.gallery[0])}
-            alt={lang === 'bn' ? hero.nameBn : hero.name}
-            width={2736}
-            height={912}
-            fetchPriority="high"
-            loading="eager"
-            decoding="async"
-            className="h-[60vh] min-h-[380px] w-full object-cover sm:h-[66vh]"
-          />
+          {heroSrc ? (
+            <img
+              src={heroSrc}
+              alt={heroProduct ? (lang === 'bn' ? heroProduct.nameBn : heroProduct.name) : 'Neyli Life'}
+              width={2736}
+              height={912}
+              fetchPriority="high"
+              loading="eager"
+              decoding="async"
+              className="h-[60vh] min-h-[380px] w-full object-cover sm:h-[66vh]"
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="h-[60vh] min-h-[380px] w-full bg-[#0b2a4a] sm:h-[66vh]"
+            />
+          )}
         </a>
         <div
           aria-hidden="true"
@@ -560,27 +581,31 @@ function Home({
       </section>
 
       {/* Why Neyli Life — editorial split, rebuilt 2026-11-29 (Jaber):
-          the 3-box card system is gone. Left: one real product photo
-          (the linen shirt — object-contain, never cropped, links to
-          its product page). Right: the same three points as a quiet
-          numbered editorial list, hairline rules between them, no
-          boxes, no clutter. Same texts, Bengali first, both modes. */}
+          the 3-box card system is gone. Left: one visible product photo
+          (the linen shirt while it is visible, else the first visible
+          product — object-contain, never cropped, links to its product
+          page; no photo at all when nothing is visible). Right: the same
+          three points as a quiet numbered editorial list, hairline rules
+          between them, no boxes, no clutter. Same texts, Bengali first,
+          both modes. */}
       <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 md:py-12">
         <div className="grid items-start gap-8 md:grid-cols-[42%_58%] md:gap-10">
-          <a
-            href="#/product/breathable-linen-casual-shirt"
-            className="block overflow-hidden rounded-2xl border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]"
-            aria-label={lang === 'bn' ? PRODUCTS[1].nameBn : PRODUCTS[1].name}
-          >
-            <img
-              src={PRODUCTS[1].gallery[0]}
-              alt={lang === 'bn' ? PRODUCTS[1].nameBn : PRODUCTS[1].name}
-              loading="lazy"
-              decoding="async"
-              className="aspect-square w-full object-contain"
-            />
-          </a>
-          <div>
+          {whyProduct && (
+            <a
+              href={`#/product/${whyProduct.slug}`}
+              className="block overflow-hidden rounded-2xl border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]"
+              aria-label={lang === 'bn' ? whyProduct.nameBn : whyProduct.name}
+            >
+              <img
+                src={whyProduct.gallery[0]}
+                alt={lang === 'bn' ? whyProduct.nameBn : whyProduct.name}
+                loading="lazy"
+                decoding="async"
+                className="aspect-square w-full object-contain"
+              />
+            </a>
+          )}
+          <div className={whyProduct ? undefined : 'md:col-span-2'}>
             <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.whyTitle}</h2>
             <ol className="mt-6 divide-y divide-line dark:divide-[#2e3237]">
               {[
@@ -609,19 +634,19 @@ function Home({
 /* ---------------- Home v2 sections (gateway layout) ----------------
    Order: New Arrivals FIRST, Featured second, then one section per
    group (Topwear, Bottomwear, Traditional). Sections are determined by
-   REAL products only — a group section exists only if it has real
-   products — then FILLED with demos (real first in original order,
-   then demos in catalogue order) so the page looks full.
-   - New Arrivals: up to 10 small square thumbs (2 real new + 8 demo
-     new), NO hero, 2 rows of 5.
+   the VISIBLE products only — MODE-EXCLUSIVE (Jaber, 2026-11-30): in
+   Developer Mode ON the demos ARE the catalogue (5 built-ins + demo
+   fillers); in OFF only real products populate them. There is no
+   real/demo split here anymore — New Arrivals / Featured / group lists
+   all come straight from visibleProducts, in catalogue order.
+   - New Arrivals: up to 10 small square thumbs, NO hero, 2 rows of 5.
    - Featured / groups: hero + up to 6 small thumbs. The hero is the
-     section's first REAL product with the featured flag, else its first
-     REAL product — NEVER a demo — and it never also appears in the
-     thumbs. Featured's real products (tee, linen shirt, polo) carry the
-     featured flag, same as the gateway; its hero is the real tee and
-     its thumbs are the other 2 real featured + the 4 demo featured.
+     section's first visible product with the featured flag, else its
+     first visible product — a demo in dev mode, real in live mode.
    - Small thumbs: compact square, price pill only (like the gateway),
      linking to the product page. Tight section gaps.
+   - Zero visible products → zero sections (the honest empty state;
+     the Shop grid shows its own empty box). Nothing crashes.
    - Every section ends with its "আরো দেখুন" (View More) button
      linking to #/shop. Product photos stay object-contain (no-crop). */
 
@@ -632,7 +657,8 @@ interface HomeSection {
   products: Product[];
   /** false for New Arrivals: no big hero — just the thumbs. */
   hero: boolean;
-  /** The section's hero product (a REAL product, never a demo). */
+  /** The section's hero product (first visible featured, else first
+      visible — a demo in dev mode, real in live mode). */
   heroProduct?: Product;
 }
 
@@ -648,22 +674,16 @@ function HomeSections({
   live: LiveCatalogue;
 }) {
   const all = visibleProducts(site, live);
-  const demos = all.filter((p) => p.demo);
-  // Real products = built-in + live admin products (never demos). A
-  // live product lands in New Arrivals / Featured / its group section
-  // exactly like a built-in one, via its admin flags and group.
-  const real = realProducts(live);
   const sections: HomeSection[] = [];
 
-  // 1) New Arrivals — real new first, then demo new (2 + 8 = 10).
-  const newList = [...real.filter((p) => p.isNew), ...demos.filter((p) => p.isNew)];
+  // 1) New Arrivals — visible new products, in catalogue order.
+  const newList = all.filter((p) => p.isNew);
   if (newList.length > 0) {
     sections.push({ key: 'new', eyebrow: 'NEW', title: t.newArrivals, products: newList, hero: false });
   }
 
-  // 2) Featured — real featured first (tee, linen shirt, polo carry the
-  // flag today), then demo featured.
-  const featuredList = [...real.filter((p) => p.featured), ...demos.filter((p) => p.featured)];
+  // 2) Featured — visible featured products, in catalogue order.
+  const featuredList = all.filter((p) => p.featured);
   if (featuredList.length > 0) {
     sections.push({
       key: 'featured',
@@ -671,22 +691,22 @@ function HomeSections({
       title: t.featured,
       products: featuredList,
       hero: true,
-      heroProduct: real.find((p) => p.featured) ?? real[0],
+      heroProduct: featuredList[0],
     });
   }
 
-  // 3) One section per group, in fixed order — only groups with real
-  // products get a section; demos fill after the real ones.
+  // 3) One section per group, in fixed order — only groups with visible
+  // products get a section.
   for (const g of ['topwear', 'bottomwear', 'traditional'] as const) {
-    const realGroup = real.filter((p) => p.group === g);
-    if (realGroup.length === 0) continue;
+    const group = all.filter((p) => p.group === g);
+    if (group.length === 0) continue;
     sections.push({
       key: `group-${g}`,
       eyebrow: g.toUpperCase(),
       title: t[g],
-      products: [...realGroup, ...demos.filter((p) => p.group === g)],
+      products: group,
       hero: true,
-      heroProduct: realGroup.find((p) => p.featured) ?? realGroup[0],
+      heroProduct: group.find((p) => p.featured) ?? group[0],
     });
   }
 
@@ -875,10 +895,11 @@ function Shop({
     aud === 'men' ? 'audMen' : aud === 'women' ? 'audWomen' : aud === 'teens' ? 'audTeens' : aud === 'kids' ? 'audKids' : '';
   const activeLabel = cat !== 'all' ? cat : audLabelKey ? t[audLabelKey] : null;
 
-  // Demo fillers are displayed products: they appear in the grid and
-  // in the category counts below. Their card buttons stay inert via
-  // the demo guard in addToCart (App). Live admin products are in
-  // this list too, with their real categories.
+  // Mode-exclusive: this grid shows exactly visibleProducts — demos
+  // while Developer Mode is ON, real products only while OFF. Demo
+  // card buttons are fully orderable while ON, and stay inert via the
+  // demo guard in addToCart (App) while OFF. Live admin products are
+  // in this list too, with their real categories.
   const all = visibleProducts(site, live);
   const categories = categoriesOf(all);
 
@@ -906,7 +927,7 @@ function Shop({
     <section className="mx-auto max-w-7xl px-4 py-6 sm:px-6 md:py-8">
       {/* Breadcrumb */}
       <nav className="flex flex-wrap items-center gap-1.5 text-sm text-muted dark:text-[#9aa0a6]" aria-label="Breadcrumb">
-        <a href={GATEWAY_URL} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
+        <a href={gatewayUrl()} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
         <ChevronRight size={14} />
         <a href="#/shop" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.breadcrumbShop}</a>
         {activeLabel && (
@@ -1231,7 +1252,7 @@ function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site
             {/* Footer logo: the REAL wordmark image (white + orange on the
                 deep-navy footer), same as the gateway footer — never font
                 text, on every page. */}
-            <a href={GATEWAY_URL} className="inline-flex shrink-0 items-center whitespace-nowrap" aria-label="Neyli Life">
+            <a href={gatewayUrl()} className="inline-flex shrink-0 items-center whitespace-nowrap" aria-label="Neyli Life">
               <img src="./assets/aistudio/nylilife_for_dark_footer.svg" alt="Neyli Life" className="h-7 w-auto shrink-0" />
             </a>
             <p className="mt-4 text-sm leading-relaxed text-[#f0f2ed]/70">
