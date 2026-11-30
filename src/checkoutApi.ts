@@ -27,7 +27,7 @@
 // deliveryCharge / totalAmount from the POST response), so the customer
 // is never shown a total the server will not honour.
 
-import { RENDER_ORIGIN } from './siteSettings';
+import { RENDER_ORIGIN, getPreviewToken } from './siteSettings';
 
 export interface CartLine {
   slug: string;
@@ -37,6 +37,9 @@ export interface CartLine {
   size: string;
   price: number;
   qty: number;
+  /** True when the line is a demo product (set at add time, lib/cart.ts).
+      resolveCartItems refuses demo lines while Developer Mode is OFF. */
+  demo?: boolean;
 }
 
 export interface ResolvedItem {
@@ -49,10 +52,13 @@ export interface MissingItem {
   slug: string;
   name: string;
   // 'not-in-admin' | 'unreachable' | 'color-not-in-admin' |
-  // 'size-not-in-admin' | 'out-of-stock' | 'insufficient-stock'.
+  // 'size-not-in-admin' | 'out-of-stock' | 'insufficient-stock' |
+  // 'demo' — a demo product blocked because Developer Mode is OFF.
   // NOTE (Batch C): App.tsx renders every reason with the same generic
   // copy today — map 'out-of-stock' / 'insufficient-stock' to their own
   // Bengali text there ("স্টকে নেই — সরিয়ে নিন বা অন্য সাইজ বেছে নিন").
+  // CheckoutView renders 'demo' in its "gone" group (the existing
+  // productNotInAdmin block) — no new string is invented for it.
   reason: string;
 }
 
@@ -139,16 +145,35 @@ function norm(s: string): string {
  * added them to the cart (warn only, never block: the confirmation
  * shows the server's authoritative numbers).
  *
+ * DEMO GATE (Developer Mode, Jaber 2026-11-30): when developerMode is
+ * NOT true (live mode), any line flagged demo is refused HERE, before
+ * any network call, with reason 'demo' — a stale cart kept from a
+ * dev-ON visit (or a tampered cart) can never order a demo in live
+ * mode. CheckoutView renders 'demo' in its existing "gone" group.
+ * When developerMode IS true, demos order exactly like real products.
+ * `developerMode` defaults to false (block demos) when not passed.
+ *
  * One GET per DISTINCT slug, in parallel — duplicate lines for the same
  * product share one request instead of one 30s fetch per cart line.
  */
 export async function resolveCartItems(
   cart: CartLine[],
+  developerMode?: boolean,
 ): Promise<{ items: ResolvedItem[]; missing: MissingItem[]; priceWarnings: PriceWarning[] }> {
   const items: ResolvedItem[] = [];
   const missing: MissingItem[] = [];
   const priceWarnings: PriceWarning[] = [];
-  const slugs = [...new Set(cart.map((line) => line.slug))];
+  // Demo lines are refused before any fetch (see the demo gate above).
+  const demoBlocked = new Set<string>();
+  if (developerMode !== true) {
+    for (const line of cart) {
+      if (line.demo === true && !demoBlocked.has(line.slug)) {
+        demoBlocked.add(line.slug);
+        missing.push({ slug: line.slug, name: line.name, reason: 'demo' });
+      }
+    }
+  }
+  const slugs = [...new Set(cart.map((line) => line.slug))].filter((s) => !demoBlocked.has(s));
   const fetched = await Promise.all(
     slugs.map((slug) =>
       fetchJson(`${RENDER_ORIGIN}/api/products/${encodeURIComponent(slug)}`),
@@ -156,6 +181,7 @@ export async function resolveCartItems(
   );
   const bySlug = new Map(slugs.map((slug, i) => [slug, fetched[i] as FetchResult]));
   for (const line of cart) {
+    if (demoBlocked.has(line.slug)) continue;
     const result = bySlug.get(line.slug);
     // A network/timeout failure is 'unreachable' — never reported as a
     // missing product. Only a real HTTP 404 means 'not-in-admin'.
@@ -384,6 +410,12 @@ function mapOrderError(raw: string | undefined): string {
 export async function placeOrder(input: OrderInput): Promise<PlacedOrder> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  // Preview token (Rule 10): when present, the order POST carries it so
+  // the server can flag the order as a test order (and reject demo
+  // items posted without one). The fingerprint also records whether
+  // this is a preview order, so a test order's idempotency key can
+  // never swallow a later identical REAL order (or vice versa).
+  const previewToken = getPreviewToken();
   // Same fingerprint → same key, so a retry after a timeout re-sends
   // the key the server may already have honoured.
   const fingerprint = JSON.stringify({
@@ -391,6 +423,7 @@ export async function placeOrder(input: OrderInput): Promise<PlacedOrder> {
     address: input.deliveryAddress,
     district: input.district,
     paymentMethod: input.paymentMethod,
+    preview: previewToken ? true : false,
     senderNumber: input.paymentMethod === 'COD' ? undefined : input.senderNumber?.trim(),
     transactionId: input.paymentMethod === 'COD' ? undefined : input.transactionId?.trim().toLowerCase(),
     items: input.items,
@@ -412,6 +445,7 @@ export async function placeOrder(input: OrderInput): Promise<PlacedOrder> {
         orderNotes: input.orderNotes || undefined,
         idempotencyKey,
         items: input.items,
+        ...(previewToken ? { previewToken } : {}),
       }),
       signal: ctrl.signal,
     });
