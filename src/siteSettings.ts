@@ -61,12 +61,24 @@ export interface SiteSettings {
   youtubeUrl: string;
   twitterUrl: string;
   threadsUrl: string;
-  // Demo fillers (src/data/demoProducts.ts) — show the demo products and
-  // the demo hero banner while true. Default true; false ONLY when the
-  // fetched value is explicitly false or 0.
-  showDemo: boolean;
-  // Demo catalogue ids to hide, e.g. ["demo-tee-white"]. [] = hide none.
-  hiddenDemoIds: string[];
+  // Developer Mode (Jaber, 2026-11-30) — the single master switch.
+  // MODE-EXCLUSIVE: ON = development: the storefront shows ONLY demo
+  // content (the 5 built-in demo products + the demo fillers); real
+  // products are HIDDEN, not converted to demo. OFF = live: ONLY real
+  // products show, demos hidden everywhere. There is NO per-item hide
+  // anymore — hiddenDemoIds is gone.
+  // BROWSER-LOCAL (Rule 10, 2026-11-30): the mode lives ONLY in
+  // Jaber's admin-logged-in browser, via a server-issued preview
+  // token (see PREVIEW_TOKEN_KEY below) — NEVER a global server
+  // switch. The built-in default is OFF (fail closed): developerMode
+  // turns true ONLY from a fresh token-validated fetch.
+  // showDemo is the server's old name for the same value — kept as an
+  // alias on the way OUT (always = developerMode). It is NEVER read
+  // as an input that can turn the mode on: the live server still
+  // returns showDemo:true globally, so only the token-gated
+  // developerMode flag counts.
+  developerMode: boolean;
+  showDemo: boolean; // alias of developerMode — always the same value
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
@@ -102,8 +114,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   youtubeUrl: '',
   twitterUrl: '',
   threadsUrl: '',
-  showDemo: true,
-  hiddenDemoIds: [],
+  developerMode: false,
+  showDemo: false,
 };
 
 export const RENDER_ORIGIN = 'https://nelly-life.onrender.com';
@@ -111,6 +123,95 @@ export const SETTINGS_URL = `${RENDER_ORIGIN}/api/settings`;
 export const GATEWAY_URL = 'https://nelly-life-gateway.pages.dev';
 const CACHE_KEY = 'neyli-site-settings';
 const FETCH_TIMEOUT_MS = 2500;
+
+// PREVIEW TOKEN — Developer Mode is BROWSER-LOCAL (Rule 10, Jaber
+// 2026-11-30): the mode lives ONLY in Jaber's admin-logged-in browser.
+// The server issues a 64-char hex token; this browser stores it in
+// localStorage (separately on each origin) and sends it as ?preview=
+// on the settings fetch. The server returns developerMode:true ONLY
+// when the token is valid (exists, not revoked, not expired);
+// otherwise it returns false. The public /api/settings NEVER returns
+// true without a valid token — demos must NEVER leak to customers.
+// The token itself is inert without server validation, so storing it
+// is safe; it is what makes preview survive refresh / back-forward /
+// deep links in her browser.
+export const PREVIEW_TOKEN_KEY = 'neyli-preview-token';
+const PREVIEW_TOKEN_RE = /^[0-9a-f]{64}$/i;
+
+/** The stored preview token, or null when none is stored (or the
+    stored value is malformed — a malformed value counts as absent). */
+export function getPreviewToken(): string | null {
+  try {
+    const v = localStorage.getItem(PREVIEW_TOKEN_KEY);
+    return v && PREVIEW_TOKEN_RE.test(v.trim()) ? v.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Store a preview token (64-char hex only). Returns false and stores
+    nothing when the value is malformed. */
+export function storePreviewToken(token: string): boolean {
+  if (!PREVIEW_TOKEN_RE.test(token.trim())) return false;
+  try {
+    localStorage.setItem(PREVIEW_TOKEN_KEY, token.trim());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Drop the stored preview token (self-healing: the server said the
+    token is revoked/expired). */
+export function clearPreviewToken(): void {
+  try {
+    localStorage.removeItem(PREVIEW_TOKEN_KEY);
+  } catch {
+    // storage unavailable — nothing to clear
+  }
+}
+
+/** Prime the preview token from ?preview= in the URL (the admin shares
+    a preview link with Jaber): store it, then IMMEDIATELY strip it
+    from the address bar via history.replaceState, so it cannot be
+    copied from the URL afterwards. Other query params and the hash
+    are preserved. Returns the token when one was primed, else null.
+    Safe to call with no window (no-op). */
+export function primePreviewTokenFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const param = url.searchParams.get('preview');
+    if (!param) return null;
+    const ok = storePreviewToken(param);
+    url.searchParams.delete('preview');
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    return ok ? param.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Append ?preview=<stored token> to a URL (inserted before any #
+    fragment), for cross-origin links (shop ↔ gateway) so preview
+    survives the hop. Returns the URL unchanged when no token is
+    stored — customers' links never carry a token. */
+export function withPreviewUrl(rawUrl: string): string {
+  const token = getPreviewToken();
+  if (!token) return rawUrl;
+  const hashIdx = rawUrl.indexOf('#');
+  const base = hashIdx === -1 ? rawUrl : rawUrl.slice(0, hashIdx);
+  const hash = hashIdx === -1 ? '' : rawUrl.slice(hashIdx);
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}preview=${encodeURIComponent(token)}${hash}`;
+}
+
+/** The gateway (front-door) URL for this browser — with ?preview=
+    while preview is active, so Jaber's browser stays in preview
+    across origins. */
+export function gatewayUrl(): string {
+  return withPreviewUrl(GATEWAY_URL);
+}
 
 // WAKE-UP — feather-light, copied from the gateway: on every visit this
 // quietly taps the backends awake in the background (fire-and-forget,
@@ -163,8 +264,15 @@ function isRealMoney(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0;
 }
 
-/** Merge a fetched settings object over the defaults, keeping only real values. */
-export function sanitizeSettings(raw: unknown): SiteSettings {
+/** Merge a fetched settings object over the defaults, keeping only real values.
+    `opts.fromCache` marks a value read from the localStorage cache: the
+    CACHE RULE (Rule 10) forces developerMode:false for any cached value
+    — the cache holds the real-mode baseline only, and only a FRESH
+    token-validated fetch may yield true. Developer Mode is true ONLY
+    when the payload explicitly carries developerMode true/1; a missing
+    flag, or the old showDemo:true on its own, never turns it on (fail
+    closed — the live server still returns showDemo:true globally). */
+export function sanitizeSettings(raw: unknown, opts?: { fromCache?: boolean }): SiteSettings {
   const d = DEFAULT_SITE_SETTINGS;
   if (!raw || typeof raw !== 'object') return d;
   const r = raw as Record<string, unknown>;
@@ -207,42 +315,60 @@ export function sanitizeSettings(raw: unknown): SiteSettings {
     youtubeUrl: isRealUrl(r.youtubeUrl) ? (r.youtubeUrl as string).trim() : '',
     twitterUrl: isRealUrl(r.twitterUrl) ? (r.twitterUrl as string).trim() : '',
     threadsUrl: isRealUrl(r.threadsUrl) ? (r.threadsUrl as string).trim() : '',
-    // Demo fillers: ON unless the admin explicitly turns them off
-    // (false or 0). A missing key, null, or any other value keeps them on.
-    showDemo: r.showDemo === false || r.showDemo === 0 ? false : true,
-    // Hide-list: only a real array of strings counts; anything else → [].
-    hiddenDemoIds: Array.isArray(r.hiddenDemoIds)
-      ? r.hiddenDemoIds.filter((x): x is string => typeof x === 'string')
-      : [],
+    // Developer Mode: true ONLY from an explicit developerMode true/1
+    // in a FRESH fetch — never from the cache, never from a missing
+    // flag, never from the old showDemo value. showDemo is the alias
+    // out — always the same value as developerMode.
+    ...(() => {
+      if (opts?.fromCache) return { developerMode: false, showDemo: false };
+      const developerMode = r.developerMode === true || r.developerMode === 1;
+      return { developerMode, showDemo: developerMode };
+    })(),
   };
 }
 
-function readCache(): SiteSettings {
+export function readCache(): SiteSettings {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return DEFAULT_SITE_SETTINGS;
-    return sanitizeSettings(JSON.parse(raw));
+    // A cached value can NEVER turn Developer Mode on (Rule 10) —
+    // even a stale cache written before this rule, or hand-edited to
+    // developerMode:true, resolves to the real-mode baseline here.
+    return sanitizeSettings(JSON.parse(raw), { fromCache: true });
   } catch {
     return DEFAULT_SITE_SETTINGS;
   }
 }
 
-async function fetchSettings(): Promise<SiteSettings | null> {
+export async function fetchSettings(): Promise<SiteSettings | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(SETTINGS_URL, { signal: ctrl.signal });
+    // The stored preview token rides on the settings fetch; without
+    // it the server always answers developerMode:false.
+    const token = getPreviewToken();
+    const url = token ? `${SETTINGS_URL}?preview=${encodeURIComponent(token)}` : SETTINGS_URL;
+    const res = await fetch(url, { signal: ctrl.signal });
     if (!res.ok) return null;
     const data = await res.json();
     const clean = sanitizeSettings(data);
+    // Self-healing: a token was sent but the server says live mode —
+    // the token is revoked/expired: drop it so later fetches stop
+    // sending a dead token and the demos vanish.
+    if (token && !clean.developerMode) clearPreviewToken();
     try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(clean));
+      // CACHE RULE: the cache NEVER holds developerMode:true — store
+      // the real-mode baseline only.
+      localStorage.setItem(
+        CACHE_KEY,
+        JSON.stringify({ ...clean, developerMode: false, showDemo: false }),
+      );
     } catch {
       // cache is best-effort only
     }
     return clean;
   } catch {
-    return null; // sleeping server / offline — keep the built-in defaults
+    return null; // sleeping server / offline — keep the real-mode baseline; never show demos from a failed fetch
   } finally {
     clearTimeout(timer);
   }
@@ -253,11 +379,16 @@ async function fetchSettings(): Promise<SiteSettings | null> {
  * then the live admin values once the background fetch finishes.
  * The page never waits on the network and never shows a broken layout.
  * Also fires the wake-up taps (Vercel + Render) on page load.
+ * Developer Mode starts OFF (fail closed) and turns on ONLY when a fresh
+ * token-validated fetch says so — see fetchSettings / Rule 10.
  */
 export function useSiteSettings(): SiteSettings {
   const [settings, setSettings] = useState<SiteSettings>(() => readCache());
   useEffect(() => {
     let live = true;
+    // Prime the preview token from the URL BEFORE the settings fetch,
+    // so the token rides on the very first fetch of this visit.
+    primePreviewTokenFromUrl();
     wakeBackends();
     fetchSettings().then((fresh) => {
       if (live && fresh) setSettings(fresh);
