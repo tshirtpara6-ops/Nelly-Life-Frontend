@@ -33,8 +33,9 @@
 //   visitor sees admin-added products instantly even while Render
 //   sleeps; the background fetch then refreshes it.
 // - No new dependencies. No WhatsApp anywhere. Demo products are
-//   untouched (merge lives in src/data/products.ts; live products are
-//   always real, demo=false, and never counted in bookkeeping).
+//   untouched (merge lives in src/data/products.ts; a live product is
+//   real unless the admin flags it isDemo, and then it is demo in
+//   every mode — see adminDetailToProduct / priceSyncFrom).
 //
 // VALIDITY GATES (a live product is shown only if it can actually be
 // bought — otherwise it is silently skipped, never rendered broken):
@@ -69,7 +70,10 @@ const LIST_TIMEOUT_MS = 60000;
 const DETAIL_TIMEOUT_MS = 30000;
 const LIVE_ID_OFFSET = 100000;
 
-/** Price/flag sync for a slug that is ALSO in the built-in list. */
+/** Price/flag sync for a slug that is ALSO in the built-in list.
+    isDemo carries the admin's demo flag for that slug when the admin
+    sends one (boolean); absent = the admin says nothing and the
+    built-in flag stands. */
 export interface AdminPriceSync {
   /** Effective display price (sale price when one is set, else regular). */
   price: number;
@@ -77,6 +81,7 @@ export interface AdminPriceSync {
   compareAt?: number;
   featured: boolean;
   isNew: boolean;
+  isDemo?: boolean;
 }
 
 export interface LiveCatalogue {
@@ -101,6 +106,7 @@ interface AdminListCard {
   primaryImage?: unknown;
   featured?: unknown;
   isNew?: unknown;
+  isDemo?: unknown;
 }
 
 interface AdminDetailColor {
@@ -123,6 +129,7 @@ interface AdminDetail {
   tags?: unknown;
   featured?: unknown;
   isNew?: unknown;
+  isDemo?: unknown;
   colors?: AdminDetailColor[];
   galleryImages?: unknown;
 }
@@ -214,6 +221,9 @@ function priceSyncFrom(card: AdminListCard): AdminPriceSync | null {
     ...(sale !== null ? { compareAt: price } : {}),
     featured: card.featured === true,
     isNew: card.isNew === true,
+    // isDemo only when the admin actually sends a boolean — absent
+    // means "no opinion", and the built-in flag stands (products.ts).
+    ...(typeof card.isDemo === 'boolean' ? { isDemo: card.isDemo } : {}),
   };
 }
 
@@ -288,6 +298,9 @@ export function adminDetailToProduct(card: AdminListCard, detail: AdminDetail): 
     ...(audience ? { audience } : {}),
     ...(detail.featured === true || card.featured === true ? { featured: true } : {}),
     ...(detail.isNew === true || card.isNew === true ? { isNew: true } : {}),
+    // Demo ONLY when the admin flags this product isDemo — a product
+    // Jaber adds via admin is always real unless flagged demo here.
+    ...(detail.isDemo === true ? { demo: true } : {}),
     fabric,
     fabricBn: fabric,
     detail: detailText,
