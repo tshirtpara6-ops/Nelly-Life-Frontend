@@ -23,7 +23,7 @@ export const STORE_NAME = 'Neyli Life';
 
 export type SeoRoute =
   | { view: 'home' }
-  | { view: 'shop'; category?: string; audience?: string }
+  | { view: 'shop'; category?: string; audience?: string; group?: string }
   | { view: 'product'; slug: string }
   | { view: 'checkout' }
   | { view: 'track-order' }
@@ -287,6 +287,28 @@ export function seoForRoute(
     const firstImage = route.category
       ? visible?.find((p) => p.category === route.category)?.colors[0]?.image
       : undefined;
+    // A group page (#/shop/group/<key>) is a real collection, not "Shop
+    // All" — give it its own title from the group key (P1-3).
+    if (route.group && !route.category && !route.audience) {
+      const groupLabel =
+        route.group === 'new'
+          ? 'New Arrivals'
+          : route.group === 'featured'
+            ? 'Featured'
+            : route.group === 'topwear'
+              ? 'Topwear'
+              : route.group === 'bottomwear'
+                ? 'Bottomwear'
+                : route.group === 'traditional'
+                  ? 'Traditional'
+                  : route.group;
+      return {
+        ...shopSeo(undefined, undefined, undefined, heroImage),
+        title: `${groupLabel} — ${STORE_NAME}`,
+        description: `Shop ${groupLabel} pieces from ${STORE_NAME} — refined fabrics, honest prices, cash on delivery across Bangladesh.`,
+        ogTitle: `${groupLabel} — ${STORE_NAME}`,
+      };
+    }
     return shopSeo(route.category, route.audience, firstImage, heroImage);
   }
   if (route.view === 'product') {
