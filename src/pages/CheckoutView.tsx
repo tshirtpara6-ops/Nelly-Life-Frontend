@@ -13,6 +13,7 @@ import {
   resolveCartItems,
   type MissingItem,
   type PlacedOrder,
+  type PriceWarning,
 } from '../checkoutApi';
 import { sizedImage } from '../lib/cloudinary';
 
@@ -51,6 +52,14 @@ export default function CheckoutView({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [missing, setMissing] = useState<MissingItem[]>([]);
+  // Price drift (P2-2): lines whose admin price moved after the customer
+  // added them. Shown BEFORE the order is placed; the customer taps
+  // Place Order a second time to continue at the new prices.
+  const [priceWarnings, setPriceWarnings] = useState<PriceWarning[]>([]);
+  const [priceAck, setPriceAck] = useState(false);
+  // Inline field errors (P2-12): one message per offending field, shown
+  // under it, alongside the banner.
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'idle' | 'resolving' | 'placing'>('idle');
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   // Shop-side total at submit time (P2-19): the cart is cleared on
@@ -103,9 +112,28 @@ export default function CheckoutView({
     return t.errOrderFailed;
   };
 
+  // A new cart clears any earlier price warning (P2-2).
+  useEffect(() => {
+    setPriceWarnings([]);
+    setPriceAck(false);
+  }, [cart]);
+
+  // Validation failure (P2-12): banner + inline error under the field +
+  // scroll/focus the first invalid field.
+  const failField = (id: string, key: string, msg: string) => {
+    setError(msg);
+    setFieldErrors({ [key]: msg });
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    (el as HTMLElement | null)?.focus?.();
+  };
+  const clearFieldErr = (key: string) =>
+    setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev));
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setFieldErrors({});
     setMissing([]);
     if (busy !== 'idle') return;
     if (cart.length === 0) {
@@ -113,23 +141,23 @@ export default function CheckoutView({
       return;
     }
     if (name.trim().length < 2) {
-      setError(t.errName);
+      failField('co-name', 'name', t.errName);
       return;
     }
     // Bangladeshi mobile: 01XXXXXXXXX, or 8801XXXXXXXXX (P3-5).
     const phoneDigits = phone.replace(/\D/g, '');
     if (!/^(?:880)?01[3-9]\d{8}$/.test(phoneDigits)) {
-      setError(t.errPhone);
+      failField('co-phone', 'phone', t.errPhone);
       return;
     }
     if (address.trim().length < 5) {
-      setError(t.errAddress);
+      failField('co-address', 'address', t.errAddress);
       return;
     }
     // District is required for BOTH zones now (P2-14): the server decides
     // the fee from the district string, and Dhaka orders need the area too.
     if (!district.trim()) {
-      setError(t.errDistrict);
+      failField('co-district', 'district', t.errDistrict);
       return;
     }
     // No destination number, no bKash/Nagad order (P1-16) — belt and
@@ -138,18 +166,52 @@ export default function CheckoutView({
       setError(t.paymentNumberNotSet);
       return;
     }
-    if (payment !== 'COD' && (!senderNumber.trim() || !transactionId.trim())) {
-      setError(t.errPaymentDetails);
-      return;
+    // Payment details (P2-3, server contract): TrxID must be exactly 10
+    // letters/digits; the sender number must be a valid BD mobile.
+    // Non-empty alone is not enough — a typo'd TrxID used to sail
+    // through to the server.
+    if (payment !== 'COD') {
+      const senderDigits = senderNumber.replace(/\D/g, '');
+      if (!/^(?:880)?01[3-9]\d{8}$/.test(senderDigits)) {
+        failField(
+          'co-sender',
+          'sender',
+          lang === 'bn'
+            ? 'সঠিক bKash/Nagad নম্বর দিন (01XXXXXXXXX)।'
+            : 'Enter a valid bKash/Nagad number (01XXXXXXXXX).',
+        );
+        return;
+      }
+      if (!/^[A-Za-z0-9]{10}$/.test(transactionId.trim())) {
+        failField(
+          'co-trx',
+          'trx',
+          lang === 'bn'
+            ? 'ট্রানজাকশন আইডি ঠিক ১০টি অক্ষর/সংখ্যা হতে হবে।'
+            : 'Transaction ID must be exactly 10 letters or digits.',
+        );
+        return;
+      }
     }
 
     // 1) Resolve admin product/variant IDs at runtime — never fake IDs.
     // Demo lines are refused inside resolveCartItems while Developer
     // Mode is OFF (reason 'demo', rendered in the "gone" group below).
     setBusy('resolving');
-    const { items, missing: miss } = await resolveCartItems(cart, site.developerMode);
+    const { items, missing: miss, priceWarnings: warns } = await resolveCartItems(cart, site.developerMode);
     if (miss.length > 0) {
       setMissing(miss);
+      setPriceWarnings([]);
+      setBusy('idle');
+      return;
+    }
+    // Price drift (P2-2): warn BEFORE the order is placed, and stop
+    // here — the customer taps Place Order again to continue at the
+    // new prices (priceAck). The confirmation still shows the server's
+    // authoritative numbers.
+    if (warns.length > 0 && !priceAck) {
+      setPriceWarnings(warns);
+      setPriceAck(true);
       setBusy('idle');
       return;
     }
@@ -158,15 +220,16 @@ export default function CheckoutView({
     setBusy('placing');
     setSubmittedTotal(total);
     try {
-      // The server decides Inside/Outside from the district string, so
-      // send 'Inside Dhaka (<district>)' or 'Outside Dhaka (<district>)'
-      // — the district is collected for both zones now (P2-14).
+      // The district string stays as before for display; the delivery
+      // ZONE now rides along explicitly (P1-2) so the server charges
+      // the toggle's zone instead of re-pricing from the string.
       const districtValue = delivery === 'inside' ? `Inside Dhaka (${district.trim()})` : `Outside Dhaka (${district.trim()})`;
       const order = await placeOrder({
         customerName: name.trim(),
         customerPhone: phone.trim(),
         deliveryAddress: address.trim(),
         district: districtValue,
+        deliveryZone: delivery,
         paymentMethod: payment,
         senderNumber: payment === 'COD' ? undefined : senderNumber.trim(),
         transactionId: payment === 'COD' ? undefined : transactionId.trim(),
@@ -174,8 +237,9 @@ export default function CheckoutView({
         items,
       });
       // The confirmation below shows the SERVER's numbers (authoritative);
-      // the shop-side total above is only an estimate while the server
-      // does not apply the free-delivery threshold.
+      // the shop-side total above is only an estimate — the server applies
+      // the free-delivery threshold, so the two can differ (P3-9: the old
+      // comment claiming otherwise was wrong).
       setPlaced(order);
       onOrderPlaced();
       // Stash the checkout phone for Track Order (H-P2-9): the Track Order
@@ -297,6 +361,14 @@ export default function CheckoutView({
     (m) => m.reason !== 'unreachable' && m.reason !== 'color-not-in-admin' && m.reason !== 'size-not-in-admin',
   );
 
+  // Total at the warned (admin) prices (P2-2): the shop total plus the
+  // per-line drift. The delivery fee is assumed unchanged; the
+  // confirmation shows the server's authoritative numbers.
+  const adjustedTotal = priceWarnings.reduce((sum, w) => {
+    const line = cart.find((c) => c.slug === w.slug);
+    return sum + (w.adminPrice - w.cartPrice) * (line ? line.qty : 1);
+  }, total);
+
   const inputCls =
     'min-h-12 w-full rounded-lg border border-line bg-white px-4 text-sm outline-none focus:border-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:focus:border-[#0c96fe]';
 
@@ -312,15 +384,18 @@ export default function CheckoutView({
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
             <label htmlFor="co-name" className="text-sm font-semibold">{t.fullName}</label>
-            <input id="co-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t.fullNamePh} className={`${inputCls} mt-2`} autoComplete="name" />
+            <input id="co-name" value={name} onChange={(e) => { setName(e.target.value); clearFieldErr('name'); }} placeholder={t.fullNamePh} className={`${inputCls} mt-2`} autoComplete="name" />
+            {fieldErrors.name && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.name}</p>}
           </div>
           <div>
             <label htmlFor="co-phone" className="text-sm font-semibold">{t.phone}</label>
-            <input id="co-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={t.phonePh} inputMode="tel" className={`${inputCls} mt-2`} autoComplete="tel" />
+            <input id="co-phone" value={phone} onChange={(e) => { setPhone(e.target.value); clearFieldErr('phone'); }} placeholder={t.phonePh} inputMode="tel" className={`${inputCls} mt-2`} autoComplete="tel" />
+            {fieldErrors.phone && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.phone}</p>}
           </div>
           <div>
             <label htmlFor="co-address" className="text-sm font-semibold">{t.addressLabel}</label>
-            <textarea id="co-address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t.addressPh} rows={3} className={`${inputCls} mt-2 py-3`} />
+            <textarea id="co-address" value={address} onChange={(e) => { setAddress(e.target.value); clearFieldErr('address'); }} placeholder={t.addressPh} rows={3} className={`${inputCls} mt-2 py-3`} />
+            {fieldErrors.address && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.address}</p>}
           </div>
           <div>
             <p className="text-sm font-semibold">{t.deliveryZone}</p>
@@ -344,7 +419,8 @@ export default function CheckoutView({
           {/* District — always shown and required, for BOTH zones (P2-14). */}
           <div>
             <label htmlFor="co-district" className="text-sm font-semibold">{t.districtLabel}</label>
-            <input id="co-district" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder={t.districtPh} className={`${inputCls} mt-2`} />
+            <input id="co-district" value={district} onChange={(e) => { setDistrict(e.target.value); clearFieldErr('district'); }} placeholder={t.districtPh} className={`${inputCls} mt-2`} />
+            {fieldErrors.district && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.district}</p>}
           </div>
           <div>
             <p className="text-sm font-semibold">{t.paymentMethod}</p>
@@ -380,7 +456,9 @@ export default function CheckoutView({
                   );
                 })}
             </div>
-            {((showPayment('BKASH') && !payNumberFor('BKASH')) || (showPayment('NAGAD') && !payNumberFor('NAGAD'))) && (
+            {/* Shown only when the SELECTED method has no number set
+                (P3-14) — a COD order must not warn about bKash/Nagad. */}
+            {payment !== 'COD' && !payNumberFor(payment) && (
               <p className="mt-2 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.paymentNumberNotSet}</p>
             )}
             {payment !== 'COD' && (
@@ -397,11 +475,13 @@ export default function CheckoutView({
                 <div className="mt-3 space-y-3">
                   <div>
                     <label htmlFor="co-sender" className="text-sm font-semibold">{t.senderNumber}</label>
-                    <input id="co-sender" value={senderNumber} onChange={(e) => setSenderNumber(e.target.value)} placeholder={t.senderNumberPh} inputMode="tel" className={`${inputCls} mt-1.5`} />
+                    <input id="co-sender" value={senderNumber} onChange={(e) => { setSenderNumber(e.target.value); clearFieldErr('sender'); }} placeholder={t.senderNumberPh} inputMode="tel" className={`${inputCls} mt-1.5`} />
+                    {fieldErrors.sender && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.sender}</p>}
                   </div>
                   <div>
                     <label htmlFor="co-trx" className="text-sm font-semibold">{t.transactionId}</label>
-                    <input id="co-trx" value={transactionId} onChange={(e) => setTransactionId(e.target.value)} placeholder={t.transactionIdPh} className={`${inputCls} mt-1.5`} />
+                    <input id="co-trx" value={transactionId} onChange={(e) => { setTransactionId(e.target.value); clearFieldErr('trx'); }} placeholder={t.transactionIdPh} className={`${inputCls} mt-1.5`} />
+                    {fieldErrors.trx && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.trx}</p>}
                   </div>
                 </div>
               </div>
@@ -455,6 +535,32 @@ export default function CheckoutView({
               <p className="mt-2 text-sm text-red-700 dark:text-red-200">{t.productNotInAdmin}</p>
             </div>
           )}
+          {/* Price drift (P2-2): shown BEFORE the order is placed — which
+              item changed, old → new price, and the new total. Tapping
+              Place Order again continues at the new prices. */}
+          {priceWarnings.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40" role="alert">
+              <p className="font-semibold text-amber-800 dark:text-amber-300">
+                {lang === 'bn' ? 'দাম আপডেট হয়েছে' : 'Prices have been updated'}
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-700 dark:text-amber-200">
+                {priceWarnings.map((w) => (
+                  <li key={w.slug}>
+                    {lang === 'bn' ? cart.find((c) => c.slug === w.slug)?.nameBn ?? w.name : w.name}
+                    {': '}
+                    <span className="taka line-through">{formatTaka(w.cartPrice)}</span>
+                    {' → '}
+                    <span className="taka font-bold">{formatTaka(w.adminPrice)}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-sm font-semibold text-amber-800 dark:text-amber-300">
+                {lang === 'bn'
+                  ? `নতুন মোট: ${formatTaka(adjustedTotal)} — আবার অর্ডার করুন চাপলে নতুন দামে অর্ডার হবে।`
+                  : `New total: ${formatTaka(adjustedTotal)} — tap Place Order again to continue at the new prices.`}
+              </p>
+            </div>
+          )}
           {error && (
             <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300" role="alert">
               {error}
@@ -468,7 +574,7 @@ export default function CheckoutView({
             disabled={busy !== 'idle'}
             className="flex min-h-13 w-full items-center justify-center rounded-full bg-accent px-6 py-3.5 font-semibold text-white hover:bg-accent-deep disabled:opacity-60"
           >
-            {busy === 'idle' ? `${t.placeOrder} · ${formatTaka(total)}` : busy === 'resolving' ? t.resolvingProducts : t.placingOrder}
+            {busy === 'idle' ? t.placeOrder : busy === 'resolving' ? t.resolvingProducts : t.placingOrder}
           </button>
         </form>
 
@@ -496,7 +602,7 @@ export default function CheckoutView({
             </div>
             <div className="flex justify-between">
               <dt>{t.deliveryFee}</dt>
-              <dd className="taka font-bold">{freeDelivery ? '৳০' : formatTaka(deliveryFee)}</dd>
+              <dd className="taka font-bold">{freeDelivery ? formatTaka(0) : formatTaka(deliveryFee)}</dd>
             </div>
             {freeDelivery && (
               <p className="text-xs font-semibold text-[#15803d] dark:text-[#86efac]">✓ {t.freeDeliveryApplied}</p>
