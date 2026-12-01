@@ -257,6 +257,10 @@ export interface OrderInput {
   customerPhone: string;
   deliveryAddress: string;
   district: string; // 'Inside Dhaka' or 'Outside Dhaka (<district>)'
+  /** Delivery zone from the shop's Inside/Outside toggle (P1-2): the
+      server honours this when present instead of re-pricing from the
+      district string, so the charged total matches the shown total. */
+  deliveryZone: 'inside' | 'outside';
   paymentMethod: 'COD' | 'BKASH' | 'NAGAD';
   senderNumber?: string;
   transactionId?: string;
@@ -280,11 +284,12 @@ export interface PlacedOrder {
 // order, reused across retries AND across a full resubmit of the
 // identical order. The fingerprint is built from the resolved items
 // (productId/variantId/qty — the canonical form of the cart's
-// slug+colour+size+qty, mapped 1:1 by resolveCartItems) plus the phone,
-// delivery address, district, payment method and, for bKash/Nagad, the
-// transaction id / sender number. A retry after a timeout abort
-// therefore re-sends the SAME key and the server returns the existing
-// order instead of creating a second one.
+// slug+colour+size+qty, mapped 1:1 by resolveCartItems) plus the
+// customer name, phone, delivery address, district, delivery zone,
+// order notes, payment method and, for bKash/Nagad, the transaction
+// id / sender number. A retry after a timeout abort therefore re-sends
+// the SAME key and the server returns the existing order instead of
+// creating a second one.
 //
 // ROOT CAUSE of the live-test duplicate (NL-100388, 2026-11-29): the
 // old code kept the key only in module memory and CLEARED it on
@@ -419,9 +424,12 @@ export async function placeOrder(input: OrderInput): Promise<PlacedOrder> {
   // Same fingerprint → same key, so a retry after a timeout re-sends
   // the key the server may already have honoured.
   const fingerprint = JSON.stringify({
+    customerName: input.customerName,
     phone: input.customerPhone,
     address: input.deliveryAddress,
     district: input.district,
+    deliveryZone: input.deliveryZone,
+    orderNotes: input.orderNotes?.trim() || undefined,
     paymentMethod: input.paymentMethod,
     preview: previewToken ? true : false,
     senderNumber: input.paymentMethod === 'COD' ? undefined : input.senderNumber?.trim(),
@@ -439,6 +447,7 @@ export async function placeOrder(input: OrderInput): Promise<PlacedOrder> {
         customerPhone: input.customerPhone,
         deliveryAddress: input.deliveryAddress,
         district: input.district,
+        deliveryZone: input.deliveryZone,
         paymentMethod: input.paymentMethod,
         senderNumber: input.paymentMethod === 'COD' ? undefined : input.senderNumber,
         transactionId: input.paymentMethod === 'COD' ? undefined : input.transactionId,
