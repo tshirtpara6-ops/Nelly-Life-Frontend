@@ -4,7 +4,7 @@
 
 export type Route =
   | { view: 'home' }
-  | { view: 'shop'; category?: string; audience?: string }
+  | { view: 'shop'; category?: string; audience?: string; group?: string }
   | { view: 'product'; slug: string }
   | { view: 'checkout' }
   | { view: 'track-order'; code?: string }
@@ -30,6 +30,13 @@ export function parseHash(): Route {
     }
     if (parts[1] === 'audience' && parts[2]) {
       return { view: 'shop', audience: parts[2] };
+    }
+    // Group route (P1-3): #/shop/group/<groupKey> shows a whole home
+    // section — 'new', 'featured', or a product group (topwear /
+    // bottomwear / traditional). The section's View More links here so
+    // every section product is reachable, not just its first category.
+    if (parts[1] === 'group' && parts[2]) {
+      return { view: 'shop', group: parts[2] };
     }
     return { view: 'shop' };
   }
