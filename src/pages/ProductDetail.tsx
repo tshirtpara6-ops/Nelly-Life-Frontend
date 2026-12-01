@@ -77,6 +77,9 @@ export default function ProductDetail({
   const [qty, setQtyState] = useState(1);
   const [img, setImg] = useState(product.image);
   const [added, setAdded] = useState(false);
+  // Which related card was just added (P3-18): the related grid's
+  // `added` must reflect the real added state, not a hard-coded false.
+  const [addedSlug, setAddedSlug] = useState('');
   // Sticky mobile buy bar (Nike/Shopify pattern): appears once the inline
   // buy buttons have scrolled out of view. Presentation only — it calls
   // the same onBuyNow with the same selected variant.
@@ -108,7 +111,13 @@ export default function ProductDetail({
   // NO WhatsApp ordering anywhere — ordering is website-only, via the
   // own checkout. The old green waSingle button is gone.
   const disc = discountOf(product);
-  const gallery = product.gallery.length > 0 ? product.gallery : [product.image];
+  // Gallery (P3-13): colour images join the gallery, so switching colour
+  // can never desync the counter/ring (the old gallery.indexOf(img) fell
+  // back to 0 when a colour image was not in the gallery). Built-in
+  // products already carry their colour image in the gallery, so for
+  // them this changes nothing.
+  const baseGallery = product.gallery.length > 0 ? product.gallery : [product.image];
+  const gallery = [...new Set([...baseGallery, ...product.colors.map((c) => c.image)])];
   // Thumbnail strip — ALWAYS exactly 4 cells (Jaber's approved design,
   // 2026-11-30): if the product has 4+ photos show the first 4; if fewer,
   // repeat the available photo(s) to fill 4 cells (1 photo → same photo
@@ -197,7 +206,7 @@ export default function ProductDetail({
         {/* Buy box — Apple step-by-step order: title, price, options,
             quantity + live total, buttons, trust. */}
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-royal dark:text-[#0c96fe]">{product.category}</p>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-royal dark:text-[#0c96fe]">{lang === 'bn' ? product.categoryBn : product.category}</p>
           <h1 className="font-display mt-2 text-3xl font-semibold leading-tight text-pine dark:text-[#f0f2ed] md:text-4xl">
             {lang === 'bn' ? product.nameBn : product.name}
           </h1>
@@ -441,8 +450,12 @@ export default function ProductDetail({
                 t={t}
                 lang={lang}
                 product={p}
-                onAdd={(pp) => onAdd(pp, pp.colors[0], pp.sizes[0], 1)}
-                added={false}
+                onAdd={(pp) => {
+                  onAdd(pp, pp.colors[0], pp.sizes[0], 1);
+                  setAddedSlug(pp.slug);
+                  window.setTimeout(() => setAddedSlug(''), 1600);
+                }}
+                added={addedSlug === p.slug}
                 demoNote={demoNote === p.slug}
                 layout="shop"
                 site={site}
