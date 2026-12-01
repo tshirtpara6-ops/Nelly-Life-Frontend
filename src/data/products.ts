@@ -254,6 +254,14 @@ export function categoriesOf(products: Product[]): string[] {
   return [...new Set(products.map((p) => p.category))];
 }
 
+/** Bengali name for a category, looked up from the first product that
+    carries it (P2-8: categoryBn exists in the data but was never
+    rendered). Falls back to the English category when no product in
+    the list carries a Bengali name for it. */
+export function categoryBnFor(products: Product[], category: string): string {
+  return products.find((p) => p.category === category)?.categoryBn || category;
+}
+
 /**
  * Merge the live admin catalogue over the built-in products.
  * - A built-in slug also present in admin keeps its built-in Bengali
