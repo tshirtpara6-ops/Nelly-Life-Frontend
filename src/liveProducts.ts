@@ -89,6 +89,12 @@ export interface LiveCatalogue {
   fresh: Product[];
   /** Price/flag sync keyed by lower-cased slug, for built-in slugs. */
   priceSync: Record<string, AdminPriceSync>;
+  /** True once the catalogue is settled for this visit (P2-5): either
+      a usable cache was read instantly, or the background fetch has
+      finished (or given up after the wait cap). While false, a product
+      page must show a loading state, not "not found" — an admin product
+      may simply not have arrived yet. */
+  loaded?: boolean;
 }
 
 const EMPTY_CATALOGUE: LiveCatalogue = { fresh: [], priceSync: {} };
@@ -431,19 +437,39 @@ function writeCache(catalogue: LiveCatalogue): void {
  * then the freshly fetched one once the background fetch finishes.
  * The page never waits on the network. On failure the previous value
  * stays — the shop keeps working from its built-in list.
+ * `loaded` (P2-5) is true from the start when a usable cache exists;
+ * with an empty cache it turns true when the fetch settles — or after
+ * LIVE_WAIT_CAP_MS, so a sleeping Render can never hold a product page
+ * on a skeleton forever.
  */
+const LIVE_WAIT_CAP_MS = 20000;
+
 export function useLiveProducts(): LiveCatalogue {
-  const [live, setLive] = useState<LiveCatalogue>(() => readCache());
+  const [live, setLive] = useState<LiveCatalogue>(() => {
+    const cached = readCache();
+    const hasCache = cached.fresh.length > 0 || Object.keys(cached.priceSync).length > 0;
+    return { ...cached, loaded: hasCache };
+  });
   useEffect(() => {
     let alive = true;
+    let capTimer: ReturnType<typeof setTimeout> | undefined;
+    const markLoaded = () =>
+      setLive((prev) => (prev.loaded ? prev : { ...prev, loaded: true }));
+    capTimer = setTimeout(() => {
+      if (alive) markLoaded();
+    }, LIVE_WAIT_CAP_MS);
     fetchLiveProducts().then((catalogue) => {
-      if (alive && catalogue) {
-        setLive(catalogue);
+      if (!alive) return;
+      if (catalogue) {
+        setLive({ ...catalogue, loaded: true });
         writeCache(catalogue);
+      } else {
+        markLoaded();
       }
     });
     return () => {
       alive = false;
+      if (capTimer !== undefined) clearTimeout(capTimer);
     };
   }, []);
   return live;
