@@ -140,7 +140,7 @@ export function ProductCard({
         />
       </a>
       <div className="p-4">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-royal dark:text-[#0c96fe]">{product.category}</p>
+        <p className="text-[11px] font-bold uppercase tracking-wider text-royal dark:text-[#0c96fe]">{lang === 'bn' ? product.categoryBn : product.category}</p>
         <a href={`#/product/${product.slug}`}>
           {/* Compact card text (Jaber, 2026-11-29 — FabriLife scale):
               small name, modest bold price. No Save tag / % off here:
