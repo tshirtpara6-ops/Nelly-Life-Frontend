@@ -25,7 +25,9 @@ import {
 import { STRINGS, type Lang } from './i18n';
 import {
   categoriesOf,
+  categoryBnFor,
   formatTaka,
+  PRODUCTS,
   visibleProducts,
   type Audience,
   type Product,
@@ -76,15 +78,26 @@ function scrollToSection(e: React.MouseEvent<HTMLAnchorElement>, id: string) {
 }
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>('bn');
+  // Language persists across visits (P3-6, admin readInitialLanguage
+  // pattern): the stored 'neyli_storefront_lang' wins, else Bengali.
+  // Changing the language changes ONLY the displayed language.
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      const saved = localStorage.getItem('neyli_storefront_lang');
+      if (saved === 'en' || saved === 'bn') return saved;
+    } catch {
+      // storage unavailable — fall back to Bengali
+    }
+    return 'bn';
+  });
   const [route, setRoute] = useState<Route>(parseHash);
-  const site = useSiteSettings();
+  const { settings: site, loaded: settingsLoaded } = useSiteSettings();
   // Live admin catalogue (P2): admin-added products appear without a
   // rebuild. Starts as the cached catalogue (or empty) and refreshes
   // in the background; on any failure it stays empty and the shop
   // renders exactly as before from the built-in list.
   const live = useLiveProducts();
-  const { dark, toggleTheme } = useTheme();
+  const { dark, toggleTheme } = useTheme(site.defaultTheme);
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem('neyli-cart') || '[]');
@@ -137,8 +150,27 @@ export default function App() {
   }, [route]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('neyli_storefront_lang', lang);
+    } catch {
+      /* Private mode — the language just resets next visit. */
+    }
+  }, [lang]);
+
+  useEffect(() => {
     localStorage.setItem('neyli-cart', JSON.stringify(cart));
   }, [cart]);
+
+  // Demo lines never survive into live mode (P3-10): once settings have
+  // loaded and say Developer Mode is OFF, drop any demo:true lines from
+  // the cart. Waiting for `settingsLoaded` matters — the default is OFF
+  // before the first fetch, and dropping demos on the default would
+  // wipe a legitimate dev-mode cart. This also runs when a re-validation
+  // (P2-4) flips the mode OFF in an open tab.
+  useEffect(() => {
+    if (!settingsLoaded || site.developerMode) return;
+    setCart((prev) => (prev.some((i) => i.demo) ? prev.filter((i) => !i.demo) : prev));
+  }, [settingsLoaded, site.developerMode]);
 
   useEffect(() => {
     try {
@@ -236,6 +268,11 @@ export default function App() {
   // route, and a live admin product opens like any built-in one.
   const visible = visibleProducts(site, live);
   const product = route.view === 'product' ? visible.find((p) => p.slug === route.slug) : undefined;
+  // P2-5: while settings / the live catalogue are still in flight, a
+  // missing product proves nothing — show a loading state, not
+  // "not found". Only after both settle is "not found" honest.
+  const productPending =
+    route.view === 'product' && (!settingsLoaded || live.loaded !== true);
   const announcement =
     site.announcementEnabled && (lang === 'bn' ? site.announcementTextBn : site.announcementTextEn);
 
@@ -252,7 +289,7 @@ export default function App() {
   return (
     <div lang={lang} className="min-h-screen bg-stone text-ink dark:bg-[#161a1d] dark:text-[#f0f2ed]">
       {announcement && (
-        <p className="bg-[#161a1d] px-4 py-2 text-center text-xs font-semibold tracking-wide text-white dark:bg-black dark:text-[#f0f2ed]">
+        <p className="truncate bg-[#161a1d] px-4 py-2 text-center text-xs font-semibold tracking-wide text-white dark:bg-black dark:text-[#f0f2ed]">
           {announcement}
         </p>
       )}
@@ -267,6 +304,7 @@ export default function App() {
         dark={dark}
         toggleTheme={toggleTheme}
         isCheckout={route.view === 'checkout'}
+        products={visible}
       />
       <main>
         {route.view === 'home' && (
@@ -279,7 +317,7 @@ export default function App() {
         )}
         {route.view === 'shop' && (
           <Shop
-            key={`${route.category ?? ''}|${route.audience ?? ''}`}
+            key={`${route.category ?? ''}|${route.audience ?? ''}|${route.group ?? ''}`}
             t={t}
             lang={lang}
             onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])}
@@ -289,14 +327,16 @@ export default function App() {
             live={live}
             initialCategory={route.category}
             initialAudience={route.audience}
+            initialGroup={route.group}
           />
         )}
-        {route.view === 'product' && product && (
+        {route.view === 'product' && productPending && ROUTE_FALLBACK}
+        {route.view === 'product' && !productPending && product && (
           <Suspense fallback={ROUTE_FALLBACK}>
             <ProductDetail t={t} lang={lang} product={product} onAdd={addToCart} onBuyNow={buyNow} site={site} live={live} demoNote={demoNote} />
           </Suspense>
         )}
-        {route.view === 'product' && !product && (
+        {route.view === 'product' && !productPending && !product && (
           <div className="mx-auto max-w-3xl px-4 py-24 text-center">
             <p className="text-lg font-semibold">{t.notFound}</p>
             <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.notFoundSub}</p>
@@ -368,6 +408,8 @@ export default function App() {
 
 /* ---------------- Header ---------------- */
 
+type TopAudience = 'men' | 'women' | 'teens' | 'kids';
+
 function Header({
   t,
   lang,
@@ -379,6 +421,7 @@ function Header({
   dark,
   toggleTheme,
   isCheckout,
+  products,
 }: {
   t: Record<string, string>;
   lang: Lang;
@@ -392,9 +435,172 @@ function Header({
   // On the checkout route the How/Contact sections are not rendered, so
   // their nav links would do nothing (P2-25) — hide them there.
   isCheckout: boolean;
+  // Visible products (mode-exclusive) — the mega menu derives its
+  // columns and New Arrivals from these (P1b, ported from the gateway).
+  products: Product[];
 }) {
+  // Mega menu — ported from the gateway (P1b, fixed/src/App.tsx): a wide
+  // white panel under the nav with three plain text-link columns
+  // (accent-colour caps headings), a vertical divider, NEW ARRIVALS
+  // thumbnails (2x2) on the right, and a "View All" link at the bottom
+  // left under a divider line. One shared panel serves Shop AND the
+  // audience items (Men / Women / Teens / Kids). HOVER opens the menu;
+  // there is NO arrow/chevron next to Shop. CLICKING "Shop" itself goes
+  // to the shop page (#/shop) — it does not toggle the menu. The menu
+  // closes 150ms after the mouse leaves the nav + panel zone, on
+  // Escape, on outside click, or when any menu link is followed.
+  // Same-page hash links only (#/shop/..., #/product/...) — the shop IS
+  // the Vercel site, so no cross-origin vercelShop links here.
+  const [menuOpen, setMenuOpen] = useState<'shop' | TopAudience | null>(null);
+  const closeTimer = useRef<number | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  const cancelClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+  const scheduleClose = () => {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => setMenuOpen(null), 150);
+  };
+  const openMenu = (kind: 'shop' | TopAudience) => {
+    cancelClose();
+    setMenuOpen(kind);
+  };
+
+  type MegaLink = { href: string; label: string };
+  type MegaColumn = { key: string; heading: string; links: MegaLink[] };
+  const groupHeading = (g: string) =>
+    g === 'topwear'
+      ? t.megaTopwear
+      : g === 'bottomwear'
+        ? t.megaBottomwear
+        : g === 'traditional'
+          ? t.megaTraditional
+          : g;
+  const categoryLink = (p: Product): MegaLink => ({
+    href: `#/shop/category/${encodeURIComponent(p.category)}`,
+    label: lang === 'bn' ? p.categoryBn : p.category,
+  });
+  const distinctCategoryLinks = (ps: Product[]): MegaLink[] => {
+    const seen = new Set<string>();
+    const links: MegaLink[] = [];
+    for (const p of ps) {
+      if (seen.has(p.category)) continue;
+      seen.add(p.category);
+      links.push(categoryLink(p));
+    }
+    return links;
+  };
+  const GROUP_ORDER = ['topwear', 'bottomwear', 'traditional'];
+  const groupColumns = (ps: Product[]): MegaColumn[] => {
+    const byGroup = new Map<string, Product[]>();
+    for (const p of ps) {
+      const list = byGroup.get(p.group) ?? [];
+      list.push(p);
+      byGroup.set(p.group, list);
+    }
+    const ordered = [
+      ...GROUP_ORDER.filter((g) => byGroup.has(g)),
+      ...[...byGroup.keys()].filter((g) => !GROUP_ORDER.includes(g)),
+    ];
+    return ordered.map((g) => ({
+      key: g,
+      heading: groupHeading(g),
+      links: distinctCategoryLinks(byGroup.get(g)!),
+    }));
+  };
+  const subColumns = (aud: 'teens' | 'kids', ps: Product[]): MegaColumn[] => {
+    const subs: { key: string; audience: string; heading: string }[] =
+      aud === 'teens'
+        ? [
+            { key: 'teens-boys', audience: 'teens-boys', heading: t.audTeenBoys },
+            { key: 'teens-girls', audience: 'teens-girls', heading: t.audTeenGirls },
+          ]
+        : [
+            { key: 'kids-boys', audience: 'kids-boys', heading: t.audBoys },
+            { key: 'kids-girls', audience: 'kids-girls', heading: t.audGirls },
+          ];
+    const cols: MegaColumn[] = [];
+    for (const s of subs) {
+      const sub = ps.filter((p) => p.audience === s.audience);
+      if (sub.length === 0) continue;
+      cols.push({ key: s.key, heading: s.heading, links: distinctCategoryLinks(sub) });
+    }
+    const direct = ps.filter((p) => p.audience === aud);
+    if (direct.length > 0) {
+      cols.push({
+        key: aud,
+        heading: aud === 'teens' ? t.audTeens : t.audKids,
+        links: distinctCategoryLinks(direct),
+      });
+    }
+    return cols;
+  };
+  const audLabel = (aud: TopAudience) =>
+    aud === 'men' ? t.audMen : aud === 'women' ? t.audWomen : aud === 'teens' ? t.audTeens : t.audKids;
+  // Top audiences present in the visible list, in nav order — an
+  // audience with no products gets no nav item and no panel.
+  const presentAudiences = (['men', 'women', 'teens', 'kids'] as const).filter((aud) =>
+    products.some((p) => matchesAudience(p, aud)),
+  );
+  const newArrivals = products.filter((p) => p.isNew).slice(0, 4);
+  const panel =
+    menuOpen === null
+      ? null
+      : menuOpen === 'shop'
+        ? {
+            columns: groupColumns(products),
+            newArrivals,
+            viewAllHref: '#/shop',
+            viewAllLabel: t.viewAll,
+          }
+        : {
+            columns:
+              menuOpen === 'men' || menuOpen === 'women'
+                ? groupColumns(products.filter((p) => matchesAudience(p, menuOpen)))
+                : subColumns(menuOpen, products.filter((p) => matchesAudience(p, menuOpen))),
+            newArrivals: products
+              .filter((p) => matchesAudience(p, menuOpen) && p.isNew)
+              .slice(0, 4),
+            viewAllHref: `#/shop/audience/${menuOpen}`,
+            viewAllLabel: `${t.viewAll} ${audLabel(menuOpen)}`,
+          };
+  useEffect(() => {
+    if (menuOpen === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(null);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) setMenuOpen(null);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [menuOpen]);
+  useEffect(
+    () => () => {
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+    },
+    [],
+  );
+  // Close the panel on navigation (same-page hash links keep this
+  // header mounted, unlike the gateway's cross-origin links).
+  useEffect(() => {
+    const onHash = () => setMenuOpen(null);
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const pillLink =
+    'shrink-0 whitespace-nowrap rounded-md border border-transparent px-3 py-1.5 transition-colors hover:bg-stone-dark hover:text-pine dark:hover:bg-[#26292e] dark:hover:text-[#f0f2ed]';
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-stone/95 backdrop-blur dark:border-[#2e3237] dark:bg-[#1d1f24]/95">
+    <header ref={headerRef} className="sticky top-0 z-40 border-b border-line bg-stone/95 backdrop-blur dark:border-[#2e3237] dark:bg-[#1d1f24]/95">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-6">
         <button
           className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-full hover:bg-stone-dark dark:hover:bg-[#26292e] sm:min-h-11 sm:min-w-11 lg:hidden"
@@ -417,15 +623,49 @@ function Header({
             className="h-[18px] w-auto shrink-0 sm:h-7"
           />
         </a>
-        <nav className="ml-6 hidden items-center gap-6 text-sm font-medium lg:flex">
+        <nav className="ml-6 hidden items-center gap-2 text-sm font-medium lg:flex" aria-label="Main">
           <a href={gatewayUrl()} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.home}</a>
-          <a href="#/shop" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.shop}</a>
+          {/* Shop — HOVER opens the mega menu (no chevron); CLICKING Shop
+              goes to the shop page (#/shop). The panel lives below. */}
+          <div onMouseEnter={() => openMenu('shop')} onMouseLeave={scheduleClose}>
+            <a
+              href="#/shop"
+              aria-haspopup="true"
+              aria-expanded={menuOpen === 'shop'}
+              className={`inline-flex cursor-pointer items-center gap-1 ${pillLink} ${
+                menuOpen === 'shop' ? 'bg-stone-dark text-pine dark:bg-[#26292e] dark:text-[#f0f2ed]' : ''
+              }`}
+            >
+              {t.shop}
+            </a>
+          </div>
+          {/* Audience nav — Men / Women / Teens / Kids, DATA-DRIVEN: an
+              item appears only when at least one product carries that
+              audience. Hovering opens the SAME shared mega panel as Shop,
+              with that audience's columns; clicking goes to its shop page. */}
+          {presentAudiences.map((aud) => (
+            <div key={aud} onMouseEnter={() => openMenu(aud)} onMouseLeave={scheduleClose}>
+              <a
+                href={`#/shop/audience/${aud}`}
+                aria-haspopup="true"
+                aria-expanded={menuOpen === aud}
+                className={`inline-flex cursor-pointer items-center gap-1 ${pillLink} ${
+                  menuOpen === aud ? 'bg-stone-dark text-pine dark:bg-[#26292e] dark:text-[#f0f2ed]' : ''
+                }`}
+              >
+                {audLabel(aud)}
+              </a>
+            </div>
+          ))}
           {!isCheckout && (
             <>
               <a href="#how" onClick={(e) => scrollToSection(e, 'how')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.howToOrder}</a>
               <a href="#contact" onClick={(e) => scrollToSection(e, 'contact')} className="hover:text-royal dark:hover:text-[#0c96fe]">{t.contact}</a>
             </>
           )}
+          {/* Track Order (P3-20) — the footer had the only link; the
+              header had none. */}
+          <a href="#/track-order" className="hover:text-royal dark:hover:text-[#0c96fe]">{t.footerTrackOrder}</a>
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
@@ -463,11 +703,88 @@ function Header({
           </button>
         </div>
       </div>
+
+      {/* Mega menu panel — same design as the gateway (P1b): three plain
+          text-link columns on the left (small orange caps headings), a
+          vertical divider, then a NEW ARRIVALS column on the right with
+          a 2x2 grid of photos + truncated names, and "View All" in
+          orange at the bottom left under a divider line. */}
+      {panel !== null && (
+        <div
+          className="absolute left-1/2 top-full hidden w-[min(980px,calc(100vw-2rem))] -translate-x-1/2 rounded-b-lg border border-[#dfe3e8] bg-white shadow-[0_24px_50px_rgba(11,42,74,0.14)] dark:border-[#2e3237] dark:bg-[#1d1f24] dark:shadow-[0_24px_50px_rgba(0,0,0,0.5)] lg:block"
+          onMouseEnter={cancelClose}
+          onMouseLeave={scheduleClose}
+        >
+          <div className="px-6 py-6">
+            <div className="flex gap-8">
+              <div className="flex flex-1 gap-10">
+                {panel.columns.map((g) => (
+                  <div key={g.key} className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#ea580c] dark:text-[#f97316]">
+                      {g.heading}
+                    </p>
+                    <ul className="mt-3 space-y-2.5">
+                      {g.links.map((l) => (
+                        <li key={l.href}>
+                          <a
+                            href={l.href}
+                            className="text-sm text-[#3d444a] transition-colors hover:text-[#056dc4] dark:text-[#c9cdc4] dark:hover:text-[#0c96fe]"
+                          >
+                            {l.label}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+              {panel.newArrivals.length > 0 && (
+                <>
+                  <div aria-hidden="true" className="w-px shrink-0 self-stretch bg-[#dfe3e8] dark:bg-[#2e3237]" />
+                  <div className="w-[296px] shrink-0">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#ea580c] dark:text-[#f97316]">
+                      {t.megaNewArrivals}
+                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      {panel.newArrivals.map((p) => (
+                        <a key={p.id} href={`#/product/${p.slug}`} className="group/na block min-w-0">
+                          <div className="overflow-hidden rounded-md border border-[#dfe3e8] bg-white transition-colors duration-200 group-hover/na:border-[#0c63e5] dark:border-[#2e3237] dark:bg-[#26292e] dark:group-hover/na:border-[#0c96fe]">
+                            <img
+                              src={p.image}
+                              alt={lang === 'bn' ? p.nameBn : p.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="aspect-square w-full bg-[#f4f5f2] object-contain transition-transform duration-300 group-hover/na:scale-[1.04] dark:bg-[#26292e]"
+                            />
+                          </div>
+                          <p className="mt-1.5 truncate text-xs font-medium text-[#3d444a] transition-colors group-hover/na:text-[#056dc4] dark:text-[#c9cdc4] dark:group-hover/na:text-[#0c96fe]">
+                            {lang === 'bn' ? p.nameBn : p.name}
+                          </p>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="mt-5 border-t border-[#dfe3e8] pt-4 dark:border-[#2e3237]">
+              <a
+                href={panel.viewAllHref}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#ea580c] transition-colors hover:text-[#c2410c] dark:text-[#f97316] dark:hover:text-[#fb923c]"
+              >
+                {panel.viewAllLabel} <ChevronRight size={14} />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
       {mobileNav && (
         <nav className="border-t border-line bg-stone px-4 py-3 dark:border-[#2e3237] dark:bg-[#1d1f24] lg:hidden">
           <div className="flex flex-col gap-1 text-base font-medium">
             <a href={gatewayUrl()} onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.home}</a>
             <a href="#/shop" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.shop}</a>
+            <a href="#/track-order" onClick={() => setMobileNav(false)} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.footerTrackOrder}</a>
             {!isCheckout && (
               <>
                 <a href="#how" onClick={(e) => { setMobileNav(false); scrollToSection(e, 'how'); }} className="rounded-lg px-3 py-3 hover:bg-stone-dark dark:hover:bg-[#26292e]">{t.howToOrder}</a>
@@ -509,9 +826,14 @@ function Home({
     site.heroImageUrl || (site.developerMode ? DEMO_HERO_BANNER : heroProduct?.gallery[0]);
   // "Why Neyli Life" photo — the linen shirt while it is visible, else
   // the first visible product; nothing when nothing is visible, so a
-  // hidden demo's photo/link can never show in live mode.
+  // hidden demo's photo/link can never show in live mode. The shirt is
+  // looked up by its catalogue slug (PRODUCTS[1].slug), not a hardcoded
+  // string (P3-34).
   const whyProduct =
-    visible.find((p) => p.slug === 'breathable-linen-casual-shirt') ?? heroProduct;
+    visible.find((p) => p.slug === PRODUCTS[1].slug) ?? heroProduct;
+  // "View Collection" goes to a real collection (P3-31): the Featured
+  // group when any product is featured, else the plain shop.
+  const collectionLink = visible.some((p) => p.featured) ? '#/shop/group/featured' : '#/shop';
   return (
     <>
       {/* The one and only main hero — FabriLife model, as Jaber decided
@@ -525,18 +847,24 @@ function Home({
           {heroSrc ? (
             <img
               src={heroSrc}
-              alt={heroProduct ? (lang === 'bn' ? heroProduct.nameBn : heroProduct.name) : 'Neyli Life'}
+              // Generic alt unless the hero really IS that product's
+              // photo (P3-21): a demo banner / Cloudinary URL is not
+              // the first product, so it must not carry its name.
+              alt={heroProduct && heroSrc === heroProduct.gallery[0] ? (lang === 'bn' ? heroProduct.nameBn : heroProduct.name) : 'Neyli Life'}
               width={2736}
               height={912}
               fetchPriority="high"
               loading="eager"
               decoding="async"
-              className="h-[60vh] min-h-[380px] w-full object-cover sm:h-[66vh]"
+              // Mobile hero is shorter (P2-9): ~38vh / 240px min under
+              // 640px, so the image is far less cropped on phones.
+              // Desktop hero unchanged.
+              className="h-[38vh] min-h-[240px] w-full object-cover sm:h-[66vh] sm:min-h-[380px]"
             />
           ) : (
             <div
               aria-hidden="true"
-              className="h-[60vh] min-h-[380px] w-full bg-[#0b2a4a] sm:h-[66vh]"
+              className="h-[38vh] min-h-[240px] w-full bg-[#0b2a4a] sm:h-[66vh] sm:min-h-[380px]"
             />
           )}
         </a>
@@ -553,7 +881,7 @@ function Home({
             {t.shopNow}
           </a>
           <a
-            href="#/shop"
+            href={collectionLink}
             className="inline-flex min-h-9 items-center justify-center rounded-full bg-white/90 px-5 text-xs font-semibold tracking-[0.12em] text-[#161a1d] backdrop-blur transition-colors hover:bg-white dark:bg-[#f0f2ed]/90 dark:text-[#161a1d] dark:hover:bg-[#f0f2ed]"
           >
             {t.viewCollection}
@@ -565,20 +893,25 @@ function Home({
           Featured, then one section per group. See HomeSections below. */}
       <HomeSections t={t} lang={lang} site={site} live={live} />
 
-      <section className="mx-auto max-w-6xl px-4 pb-4 sm:px-6">
-        <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.categories}</h2>
-        <div className="mt-5 flex flex-wrap gap-2">
-          {categoriesOf(visibleProducts(site, live)).map((c) => (
-            <a
-              key={c}
-              href={`#/shop/category/${encodeURIComponent(c)}`}
-              className="inline-flex min-h-11 items-center rounded-full border border-line bg-white px-5 text-sm font-semibold hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
-            >
-              {c}
-            </a>
-          ))}
-        </div>
-      </section>
+      {/* Categories — hidden entirely when nothing is visible (P2-6):
+          an empty chip row in real mode served no one. Category names
+          render in Bengali in Bengali mode (P2-8). */}
+      {visible.length > 0 && (
+        <section className="mx-auto max-w-6xl px-4 pb-4 sm:px-6">
+          <h2 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.categories}</h2>
+          <div className="mt-5 flex flex-wrap gap-2">
+            {categoriesOf(visibleProducts(site, live)).map((c) => (
+              <a
+                key={c}
+                href={`#/shop/category/${encodeURIComponent(c)}`}
+                className="inline-flex min-h-11 items-center rounded-full border border-line bg-white px-5 text-sm font-semibold hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
+              >
+                {lang === 'bn' ? categoryBnFor(visible, c) : c}
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Why Neyli Life — editorial split, rebuilt 2026-11-29 (Jaber):
           the 3-box card system is gone. Left: one visible product photo
@@ -588,7 +921,10 @@ function Home({
           three points as a quiet numbered editorial list, hairline rules
           between them, no boxes, no clutter. Same texts, Bengali first,
           both modes. */}
-      <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 md:py-12">
+      {/* Why Neyli Life — hidden entirely when nothing is visible (P2-6);
+          the photo-column gating inside stays as-is. */}
+      {visible.length > 0 && (
+        <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 md:py-12">
         <div className="grid items-start gap-8 md:grid-cols-[42%_58%] md:gap-10">
           {whyProduct && (
             <a
@@ -627,6 +963,7 @@ function Home({
           </div>
         </div>
       </section>
+      )}
     </>
   );
 }
@@ -732,13 +1069,18 @@ function HomeSectionBlock({
   const thumbs = hero
     ? section.products.filter((p) => p.slug !== hero.slug).slice(0, 6)
     : section.products.slice(0, 10);
-  // View More / section-name link (P2-24): a group section opens its own
-  // first category, not the unfiltered shop; New Arrivals / Featured span
-  // categories, so they keep the generic shop link.
+  // View More / section-name link (P1-3): a group section opens its own
+  // group page (#/shop/group/<groupKey>) with ALL its categories —
+  // not just its first category; New Arrivals / Featured open their own
+  // group pages too, so every section product is reachable (P2-10).
   const shopLink =
-    section.key.startsWith('group-') && section.products[0]
-      ? `#/shop/category/${encodeURIComponent(section.products[0].category)}`
-      : '#/shop';
+    section.key === 'new'
+      ? '#/shop/group/new'
+      : section.key === 'featured'
+        ? '#/shop/group/featured'
+        : section.key.startsWith('group-')
+          ? `#/shop/group/${section.key.slice('group-'.length)}`
+          : '#/shop';
   return (
     <section className="mx-auto max-w-6xl px-4 py-2 sm:px-6 md:py-3">
       {/* Thin eyebrow label only (Jaber, 2026-11-29: keep the thin
@@ -860,6 +1202,7 @@ function Shop({
   live,
   initialCategory,
   initialAudience,
+  initialGroup,
 }: {
   t: Record<string, string>;
   lang: Lang;
@@ -870,6 +1213,7 @@ function Shop({
   live: LiveCatalogue;
   initialCategory?: string;
   initialAudience?: string;
+  initialGroup?: string;
 }) {
   const [cat, setCat] = useState(initialCategory ?? 'all');
   const [aud, setAud] = useState<'' | Audience>(
@@ -877,6 +1221,9 @@ function Shop({
       ? initialAudience
       : '',
   );
+  // Group filter from the #/shop/group/<key> route (P1-3): 'new' /
+  // 'featured' / a product group. A group page shows the whole section.
+  const [group, setGroup] = useState(initialGroup ?? '');
   const [query, setQuery] = useState('');
   const [offer, setOffer] = useState<'all' | 'new' | 'freedelivery'>('all');
 
@@ -887,14 +1234,11 @@ function Shop({
   const [visibleCount, setVisibleCount] = useState(12);
   useEffect(() => {
     setVisibleCount(12);
-  }, [cat, aud, offer, query]);
+  }, [cat, aud, offer, query, group]);
 
-  // A new deep link (#/shop/category/… or #/shop/audience/…) remounts the
-  // Shop (key in App), so the initial values above are enough.
-  const audLabelKey =
-    aud === 'men' ? 'audMen' : aud === 'women' ? 'audWomen' : aud === 'teens' ? 'audTeens' : aud === 'kids' ? 'audKids' : '';
-  const activeLabel = cat !== 'all' ? cat : audLabelKey ? t[audLabelKey] : null;
-
+  // A new deep link (#/shop/category/… or #/shop/audience/… or
+  // #/shop/group/…) remounts the Shop (key in App), so the initial
+  // values above are enough.
   // Mode-exclusive: this grid shows exactly visibleProducts — demos
   // while Developer Mode is ON, real products only while OFF. Demo
   // card buttons are fully orderable while ON, and stay inert via the
@@ -902,25 +1246,50 @@ function Shop({
   // in this list too, with their real categories.
   const all = visibleProducts(site, live);
   const categories = categoriesOf(all);
+  const audLabelKey =
+    aud === 'men' ? 'audMen' : aud === 'women' ? 'audWomen' : aud === 'teens' ? 'audTeens' : aud === 'kids' ? 'audKids' : '';
+  const groupLabel = group === 'new' ? t.newArrivals : group === 'featured' ? t.featured : group ? (t[group] ?? group) : '';
+  // Breadcrumb label (P2-8): the category shows in Bengali in Bengali
+  // mode; a group page shows its group title.
+  const activeLabel = groupLabel || (cat !== 'all' ? (lang === 'bn' ? categoryBnFor(all, cat) : cat) : audLabelKey ? t[audLabelKey] : null);
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
     return all.filter((p) => {
+      if (group === 'new' && !p.isNew) return false;
+      if (group === 'featured' && !p.featured) return false;
+      if (group && group !== 'new' && group !== 'featured' && p.group !== group) return false;
       if (cat !== 'all' && p.category !== cat) return false;
       if (!matchesAudience(p, aud)) return false;
       if (offer === 'new' && !p.isNew) return false;
       if (offer === 'freedelivery' && p.price < site.freeDeliveryMin) return false;
-      if (q && !(p.name.toLowerCase().includes(q) || p.nameBn.includes(query.trim()) || p.category.toLowerCase().includes(q))) return false;
+      // Search (P3-17): name / category / fabric / detail, in both
+      // languages — a Bengali query matches the Bengali fields.
+      if (
+        q &&
+        !(
+          p.name.toLowerCase().includes(q) ||
+          p.nameBn.includes(query.trim()) ||
+          p.category.toLowerCase().includes(q) ||
+          p.categoryBn.includes(query.trim()) ||
+          p.fabric.toLowerCase().includes(q) ||
+          p.fabricBn.includes(query.trim()) ||
+          p.detail.toLowerCase().includes(q) ||
+          p.detailBn.includes(query.trim())
+        )
+      )
+        return false;
       return true;
     });
-  }, [all, cat, aud, query, offer, site.freeDeliveryMin]);
+  }, [all, cat, aud, query, offer, group, site.freeDeliveryMin]);
 
-  const hasFilter = cat !== 'all' || aud !== '' || offer !== 'all' || query.trim() !== '';
+  const hasFilter = cat !== 'all' || aud !== '' || offer !== 'all' || query.trim() !== '' || group !== '';
   const clearAll = () => {
     setCat('all');
     setAud('');
     setQuery('');
     setOffer('all');
+    setGroup('');
   };
 
   return (
@@ -992,7 +1361,7 @@ function Shop({
                     onClick={() => setCat(c)}
                     className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${cat === c ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
                   >
-                    <span>{c}</span>
+                    <span>{lang === 'bn' ? categoryBnFor(all, c) : c}</span>
                     <span className="text-xs text-muted dark:text-[#9aa0a6]">{n}</span>
                   </button>
                 </li>
@@ -1053,7 +1422,7 @@ function Shop({
                   onClick={() => setCat(c)}
                   className={`min-h-9 rounded-full px-3.5 text-xs font-semibold ${cat === c ? 'bg-pine text-white dark:bg-[#f0f2ed] dark:text-[#161a1d]' : 'border border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
                 >
-                  {c} · {n}
+                  {lang === 'bn' ? categoryBnFor(all, c) : c} · {n}
                 </button>
               );
             })}
@@ -1167,7 +1536,9 @@ function ContactSection({ t, lang, site }: { t: Record<string, string>; lang: La
           <a href={site.facebookUrl} target="_blank" rel="noreferrer" className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
             <Facebook size={20} className="text-royal dark:text-[#0c96fe]" />
             <p className="mt-3 font-semibold">{t.facebook}</p>
-            <p className="mt-1 font-bold">facebook.com/neylilife</p>
+            {/* Label derived from the real URL (P3-16) — never a hardcoded
+                handle that may not match the link. */}
+            <p className="mt-1 break-all font-bold">{site.facebookUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}</p>
           </a>
         )}
         <div className="rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24]">
@@ -1544,9 +1915,9 @@ function CartDrawer({
             <ul className="space-y-4">
               {cart.map((i) => (
                 <li key={i.slug + i.color + i.size} className="flex gap-3 rounded-xl border border-line bg-white p-3 dark:border-[#2e3237] dark:bg-[#1d1f24]">
-                  <img src={i.image} alt={i.name} className="h-20 w-20 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]" />
+                  <img src={sizedImage(i.image, 600)} alt={i.name} className="h-20 w-20 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold leading-snug">{lang === 'bn' ? i.nameBn : i.name}</p>
+                    <p className="truncate text-sm font-bold leading-snug">{lang === 'bn' ? i.nameBn : i.name}</p>
                     <p className="mt-0.5 text-xs text-muted dark:text-[#9aa0a6]">
                       {lang === 'bn' ? i.colorBn : i.color} · {i.size}
                     </p>
@@ -1612,7 +1983,7 @@ function CartDrawer({
               </div>
               <div className="flex justify-between">
                 <dt>{t.delivery}</dt>
-                <dd className="taka font-bold">{freeDelivery ? '৳০' : formatTaka(deliveryFee)}</dd>
+                <dd className="taka font-bold">{freeDelivery ? formatTaka(0) : formatTaka(deliveryFee)}</dd>
               </div>
               <div className="flex justify-between border-t border-line pt-2 text-base dark:border-[#2e3237]">
                 <dt className="font-bold">{t.total}</dt>
