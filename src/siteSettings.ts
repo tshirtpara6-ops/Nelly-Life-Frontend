@@ -79,6 +79,11 @@ export interface SiteSettings {
   // developerMode flag counts.
   developerMode: boolean;
   showDemo: boolean; // alias of developerMode — always the same value
+  // Default theme from admin Settings → সাইট ডিজাইন (P2-21): 'light'
+  // unless Jaber picks 'dark'. Only decides the FIRST-visit look — a
+  // visitor's stored 'neyli-theme' choice always overrides it, and an
+  // absent value (old API) means light, exactly as today.
+  defaultTheme: 'light' | 'dark';
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
@@ -116,6 +121,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   threadsUrl: '',
   developerMode: false,
   showDemo: false,
+  defaultTheme: 'light',
 };
 
 export const RENDER_ORIGIN = 'https://nelly-life.onrender.com';
@@ -123,6 +129,15 @@ export const SETTINGS_URL = `${RENDER_ORIGIN}/api/settings`;
 export const GATEWAY_URL = 'https://nelly-life-gateway.pages.dev';
 const CACHE_KEY = 'neyli-site-settings';
 const FETCH_TIMEOUT_MS = 2500;
+// Retry (P2-1, mirrored from the gateway): when the first attempt hits
+// the cold-start wall, try once more a few seconds later with a longer
+// timeout — the page keeps showing cached values meanwhile.
+const FETCH_RETRY_DELAY_MS = 3500;
+const FETCH_RETRY_TIMEOUT_MS = 8000;
+// Re-validation (P2-4): while a preview token is stored, re-check every
+// few minutes — if Developer Mode was toggled OFF (token revoked), an
+// open tab drops the demos promptly instead of only on reload.
+const REVALIDATE_INTERVAL_MS = 180000;
 
 // PREVIEW TOKEN — Developer Mode is BROWSER-LOCAL (Rule 10, Jaber
 // 2026-11-30): the mode lives ONLY in Jaber's admin-logged-in browser.
@@ -315,6 +330,9 @@ export function sanitizeSettings(raw: unknown, opts?: { fromCache?: boolean }): 
     youtubeUrl: isRealUrl(r.youtubeUrl) ? (r.youtubeUrl as string).trim() : '',
     twitterUrl: isRealUrl(r.twitterUrl) ? (r.twitterUrl as string).trim() : '',
     threadsUrl: isRealUrl(r.threadsUrl) ? (r.threadsUrl as string).trim() : '',
+    // Default theme: only an explicit 'dark' from the server turns it
+    // dark — anything else (missing, old API, bad value) stays light.
+    defaultTheme: r.defaultTheme === 'dark' ? 'dark' : 'light',
     // Developer Mode: true ONLY from an explicit developerMode true/1
     // in a FRESH fetch — never from the cache, never from a missing
     // flag, never from the old showDemo value. showDemo is the alias
@@ -340,9 +358,9 @@ export function readCache(): SiteSettings {
   }
 }
 
-export async function fetchSettings(): Promise<SiteSettings | null> {
+export async function fetchSettings(timeoutMs: number = FETCH_TIMEOUT_MS): Promise<SiteSettings | null> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     // The stored preview token rides on the settings fetch; without
     // it the server always answers developerMode:false.
@@ -381,23 +399,77 @@ export async function fetchSettings(): Promise<SiteSettings | null> {
  * Also fires the wake-up taps (Vercel + Render) on page load.
  * Developer Mode starts OFF (fail closed) and turns on ONLY when a fresh
  * token-validated fetch says so — see fetchSettings / Rule 10.
+ * `loaded` turns true once a fetch has settled (fresh settings, or the
+ * retry after a failed first attempt) — callers use it to avoid judging
+ * a product "not found" while settings are still in flight (P2-5).
+ * Settings are re-validated when the tab becomes visible / focused and
+ * every few minutes while a preview token is stored (P2-4), so toggling
+ * Developer Mode OFF drops the demos (and blocks demo ordering) in an
+ * already-open tab; a failed re-validation keeps the last good values
+ * and never turns the mode on.
  */
-export function useSiteSettings(): SiteSettings {
+export function useSiteSettings(): { settings: SiteSettings; loaded: boolean } {
   const [settings, setSettings] = useState<SiteSettings>(() => readCache());
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     let live = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
     // Prime the preview token from the URL BEFORE the settings fetch,
     // so the token rides on the very first fetch of this visit.
     primePreviewTokenFromUrl();
     wakeBackends();
-    fetchSettings().then((fresh) => {
-      if (live && fresh) setSettings(fresh);
-    });
+    // One attempt; returns true when fresh settings landed.
+    const run = (timeoutMs: number): Promise<boolean> =>
+      fetchSettings(timeoutMs).then((fresh) => {
+        if (live && fresh) setSettings(fresh);
+        return !!fresh;
+      });
+    const runWithRetry = () =>
+      run(FETCH_TIMEOUT_MS).then((ok) => {
+        if (ok) {
+          if (live) setLoaded(true);
+          return;
+        }
+        // First attempt hit the cold-start wall — try once more a few
+        // seconds later, with a longer timeout (P2-1). Still
+        // fire-and-forget: the page keeps showing cached values.
+        retryTimer = setTimeout(() => {
+          run(FETCH_RETRY_TIMEOUT_MS).then(() => {
+            if (live) setLoaded(true);
+          });
+        }, FETCH_RETRY_DELAY_MS);
+      });
+    runWithRetry();
+    const revalidate = () => {
+      if (!live) return;
+      run(FETCH_TIMEOUT_MS).then((ok) => {
+        if (!ok && live) {
+          retryTimer = setTimeout(() => {
+            run(FETCH_RETRY_TIMEOUT_MS).then(() => {
+              if (live) setLoaded(true);
+            });
+          }, FETCH_RETRY_DELAY_MS);
+        }
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') revalidate();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', revalidate);
+    pollTimer = setInterval(() => {
+      if (getPreviewToken()) revalidate();
+    }, REVALIDATE_INTERVAL_MS);
     return () => {
       live = false;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      if (pollTimer !== undefined) clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', revalidate);
     };
   }, []);
-  return settings;
+  return { settings, loaded };
 }
 
 /** Shop-side delivery fee from settings: free when the subtotal reaches
