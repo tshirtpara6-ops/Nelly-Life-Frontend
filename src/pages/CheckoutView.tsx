@@ -1,10 +1,17 @@
-// Checkout page — extracted from App.tsx (2026-11-30, performance
-// pass) so it can be lazy-loaded; the code itself is unchanged.
+// Checkout page — redesigned 2026-12-02 (মায়া) to the FabriLife-model
+// research: single page, guest-only, numbered sections, large payment
+// radio cards, one orange confirm button with the total inside, sticky
+// summary (collapsible on mobile). ALL checkout logic is unchanged —
+// validation, delivery-fee rules, payment enable flags, resolve/place
+// flow, demo-mode behaviour, price-drift warnings. Only the JSX
+// presentation changed, plus two display-only states (summaryOpen,
+// copied) that never touch order data.
 import { useEffect, useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, ChevronDown, Copy, Lock, ShoppingBag } from 'lucide-react';
 import { formatTaka } from '../data/products';
 import type { Lang } from '../i18n';
 import type { SiteSettings } from '../siteSettings';
+import { freeDeliveryActive } from '../siteSettings';
 import type { CartItem } from '../lib/cart';
 import { go } from '../lib/routing';
 import {
@@ -16,6 +23,18 @@ import {
   type PriceWarning,
 } from '../checkoutApi';
 import { sizedImage } from '../lib/cloudinary';
+import OrderSuccess from './OrderSuccess';
+
+function SectionHead({ n, title }: { n: string; title: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-royal text-xs font-bold text-white">
+        {n}
+      </span>
+      <h2 className="font-display text-xl font-semibold text-pine dark:text-[#f0f2ed]">{title}</h2>
+    </div>
+  );
+}
 
 export default function CheckoutView({
   t,
@@ -65,6 +84,14 @@ export default function CheckoutView({
   // Shop-side total at submit time (P2-19): the cart is cleared on
   // success, so the estimate must be captured before placeOrder.
   const [submittedTotal, setSubmittedTotal] = useState<number | null>(null);
+  // Cart snapshot at submit time (same reason as submittedTotal): the
+  // cart is cleared on success, so the success page shows this snapshot
+  // — the items actually ordered, never invented.
+  const [submittedItems, setSubmittedItems] = useState<CartItem[] | null>(null);
+  // Display-only: mobile summary collapsed by default; "copied" tick
+  // for the bKash/Nagad number. Neither touches order data.
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   // The payment number shown comes from admin Settings — and ONLY when it
   // is a real number. Live settings today hold the "01XXXXXXXXX"
@@ -117,6 +144,18 @@ export default function CheckoutView({
     setPriceWarnings([]);
     setPriceAck(false);
   }, [cart]);
+
+  // Copy the bKash/Nagad destination number (display-only).
+  const copyPayNumber = async () => {
+    if (!payNumber) return;
+    try {
+      await navigator.clipboard.writeText(payNumber);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* Clipboard unavailable — the number stays visible to type. */
+    }
+  };
 
   // Validation failure (P2-12): banner + inline error under the field +
   // scroll/focus the first invalid field.
@@ -219,6 +258,7 @@ export default function CheckoutView({
     // 2) Place the order on the website's own API.
     setBusy('placing');
     setSubmittedTotal(total);
+    setSubmittedItems(cart);
     try {
       // The district string stays as before for display; the delivery
       // ZONE now rides along explicitly (P1-2) so the server charges
@@ -263,83 +303,23 @@ export default function CheckoutView({
 
   if (placed) {
     return (
-      <section className="mx-auto max-w-2xl px-4 py-16 text-center sm:px-6">
-        <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#dcfce7] text-[#15803d] dark:bg-[#14532d] dark:text-[#86efac]">
-          <Check size={32} />
-        </span>
-        <h1 className="font-display mt-5 text-3xl font-semibold text-pine dark:text-[#f0f2ed]">{t.orderSuccess}</h1>
-        <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.orderSuccessSub}</p>
-        <div className="mx-auto mt-8 max-w-md rounded-2xl border border-line bg-white p-6 text-left dark:border-[#2e3237] dark:bg-[#1d1f24]">
-          <dl className="space-y-2 text-sm">
-            <div className="flex justify-between gap-4">
-              <dt className="text-muted dark:text-[#9aa0a6]">{t.orderCodeLabel}</dt>
-              <dd className="font-mono font-bold">{placed.orderCode}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-muted dark:text-[#9aa0a6]">{t.subtotal}</dt>
-              <dd className="taka font-bold">{formatTaka(placed.subtotal)}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-muted dark:text-[#9aa0a6]">{t.deliveryFee}</dt>
-              <dd className="taka font-bold">{formatTaka(placed.deliveryCharge)}</dd>
-            </div>
-            <div className="flex justify-between gap-4 border-t border-line pt-2 text-base dark:border-[#2e3237]">
-              <dt className="font-bold">{t.orderTotalLabel}</dt>
-              <dd className="taka font-bold text-accent-deep">{formatTaka(placed.totalAmount)}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-muted dark:text-[#9aa0a6]">{t.paymentMethod}</dt>
-              <dd className="font-semibold">
-                {placed.paymentMethod === 'BKASH' ? t.payBkash : placed.paymentMethod === 'NAGAD' ? t.payNagad : t.payCOD}
-              </dd>
-            </div>
-          </dl>
-          {/* bKash/Nagad orders wait for payment verification (H-P2-8) —
-              the customer must know the order is not confirmed yet. */}
-          {placed.paymentStatus === 'PENDING_VERIFICATION' && (
-            <p className="mt-3 text-xs font-semibold leading-relaxed text-[#b45309] dark:text-[#fbbf24]">
-              {lang === 'bn'
-                ? 'bKash/Nagad পেমেন্ট যাচাই চলছে — নিশ্চিত হলে অর্ডারটি প্রসেস করা হবে।'
-                : 'Your bKash/Nagad payment is being verified — your order will be processed once confirmed.'}
-            </p>
-          )}
-          {/* The server reprices at confirmation (P2-19) — say so when its
-              total differs from the estimate shown at submit time. */}
-          {submittedTotal !== null && submittedTotal !== placed.totalAmount && (
-            <p className="mt-3 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">
-              {lang === 'bn'
-                ? `দাম আপডেট হয়েছে — অর্ডারের সময় মোট ছিল ${formatTaka(submittedTotal)}, সার্ভারের হিসাবে এখন ${formatTaka(placed.totalAmount)}।`
-                : `Price updated — the total was ${formatTaka(submittedTotal)} when you ordered; the server total is ${formatTaka(placed.totalAmount)}.`}
-            </p>
-          )}
-          <p className="mt-4 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.trackOrderHint}</p>
-        </div>
-        {/* Track order lives on this shop now (#/track-order) — the
-            confirmation used to tell customers to keep the code with
-            nowhere to use it (the footer link went to Render and
-            302'd to staff sign-in). The code rides along pre-filled. */}
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-          <button
-            onClick={() => go(`track-order?code=${encodeURIComponent(placed.orderCode)}`)}
-            className="inline-flex min-h-12 items-center rounded-full bg-royal px-8 font-semibold text-white"
-          >
-            {t.footerTrackOrder}
-          </button>
-          <button
-            onClick={() => go('shop')}
-            className="inline-flex min-h-12 items-center rounded-full border border-line bg-white px-8 font-semibold text-pine dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed]"
-          >
-            {t.backToShopBtn}
-          </button>
-        </div>
-      </section>
+      <OrderSuccess
+        t={t}
+        lang={lang}
+        placed={placed}
+        items={submittedItems}
+        submittedTotal={submittedTotal}
+      />
     );
   }
 
   if (cart.length === 0) {
     return (
       <section className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
-        <p className="text-lg font-semibold">{t.emptyCart}</p>
+        <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-stone text-muted dark:bg-[#26292e] dark:text-[#9aa0a6]">
+          <ShoppingBag size={28} />
+        </span>
+        <p className="mt-5 text-lg font-semibold">{t.emptyCart}</p>
         <button
           onClick={() => go('shop')}
           className="mt-6 inline-flex min-h-12 items-center rounded-full bg-royal px-8 font-semibold text-white"
@@ -368,68 +348,116 @@ export default function CheckoutView({
     const line = cart.find((c) => c.slug === w.slug);
     return sum + (w.adminPrice - w.cartPrice) * (line ? line.qty : 1);
   }, total);
+  // The amount inside the confirm button: the warned total while a price
+  // drift is showing, otherwise the shop total.
+  const displayTotal = priceWarnings.length > 0 ? adjustedTotal : total;
+  // Free-delivery progress (Settings only): how much more for free.
+  // Hidden entirely when the switch is OFF (Jaber, 2026-12-02).
+  const freeRemaining = freeDeliveryActive(site) ? Math.max(0, site.freeDeliveryMin - subtotal) : 0;
+  const freeProgress = freeDeliveryActive(site)
+    ? Math.min(100, Math.round((subtotal / site.freeDeliveryMin) * 100))
+    : 100;
 
   const inputCls =
-    'min-h-12 w-full rounded-lg border border-line bg-white px-4 text-sm outline-none focus:border-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:focus:border-[#0c96fe]';
+    'min-h-12 w-full rounded-xl border border-line bg-white px-4 text-sm outline-none transition focus:border-royal focus:ring-2 focus:ring-royal/15 dark:border-[#2e3237] dark:bg-[#1d1f24] dark:focus:border-[#0c96fe]';
+  const sectionCls =
+    'rounded-3xl border border-line bg-white p-5 shadow-sm dark:border-[#2e3237] dark:bg-[#1d1f24] sm:p-6';
+  const fieldErr = (key: string) =>
+    fieldErrors[key] ? (
+      <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors[key]}</p>
+    ) : null;
+  // Brand colour of the radio dot when a payment method is selected.
+  const payDot = (m: 'COD' | 'BKASH' | 'NAGAD') =>
+    m === 'BKASH' ? 'bg-[#e2136e]' : m === 'NAGAD' ? 'bg-[#f6921e]' : 'bg-royal';
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 md:py-12">
       <button onClick={() => go('shop')} className="inline-flex min-h-11 items-center gap-1 font-semibold text-pine dark:text-[#f0f2ed]">
         ← {t.backToShop}
       </button>
-      <h1 className="font-display mt-3 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">{t.checkoutTitle}</h1>
-      <p className="mt-2 text-muted dark:text-[#9aa0a6]">{t.checkoutSub}</p>
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+        <h1 className="font-display text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">{t.checkoutTitle}</h1>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-royal-soft px-3 py-1.5 text-xs font-bold text-royal-deep dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
+          <Lock size={13} />
+          {t.secureCheckout}
+        </span>
+      </div>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_380px]">
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label htmlFor="co-name" className="text-sm font-semibold">{t.fullName}</label>
-            <input id="co-name" value={name} onChange={(e) => { setName(e.target.value); clearFieldErr('name'); }} placeholder={t.fullNamePh} className={`${inputCls} mt-2`} autoComplete="name" />
-            {fieldErrors.name && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.name}</p>}
-          </div>
-          <div>
-            <label htmlFor="co-phone" className="text-sm font-semibold">{t.phone}</label>
-            <input id="co-phone" value={phone} onChange={(e) => { setPhone(e.target.value); clearFieldErr('phone'); }} placeholder={t.phonePh} inputMode="tel" className={`${inputCls} mt-2`} autoComplete="tel" />
-            {fieldErrors.phone && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.phone}</p>}
-          </div>
-          <div>
-            <label htmlFor="co-address" className="text-sm font-semibold">{t.addressLabel}</label>
-            <textarea id="co-address" value={address} onChange={(e) => { setAddress(e.target.value); clearFieldErr('address'); }} placeholder={t.addressPh} rows={3} className={`${inputCls} mt-2 py-3`} />
-            {fieldErrors.address && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.address}</p>}
-          </div>
-          <div>
-            <p className="text-sm font-semibold">{t.deliveryZone}</p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setDelivery('inside')}
-                className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${delivery === 'inside' ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20' : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
-              >
-                {t.insideDhaka} — {formatTaka(site.deliveryChargeInside)}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDelivery('outside')}
-                className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${delivery === 'outside' ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20' : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'}`}
-              >
-                {t.outsideDhaka} — {formatTaka(site.deliveryChargeOutside)}
-              </button>
+      <div className="mt-6 flex flex-col gap-6 lg:grid lg:grid-cols-[1fr_380px] lg:gap-8">
+        <form onSubmit={handleSubmit} className="min-w-0 space-y-5">
+          {/* ১ · Contact */}
+          <section className={sectionCls} aria-label={t.coContact}>
+            <SectionHead n={lang === 'bn' ? '১' : '1'} title={t.coContact} />
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="co-name" className="text-sm font-semibold">{t.fullName}</label>
+                <input id="co-name" value={name} onChange={(e) => { setName(e.target.value); clearFieldErr('name'); }} placeholder={t.fullNamePh} className={`${inputCls} mt-2`} autoComplete="name" />
+                {fieldErr('name')}
+              </div>
+              <div>
+                <label htmlFor="co-phone" className="text-sm font-semibold">{t.phone}</label>
+                <input id="co-phone" value={phone} onChange={(e) => { setPhone(e.target.value); clearFieldErr('phone'); }} placeholder={t.phonePh} inputMode="tel" className={`${inputCls} mt-2`} autoComplete="tel" />
+                {fieldErr('phone')}
+              </div>
             </div>
-          </div>
-          {/* District — always shown and required, for BOTH zones (P2-14). */}
-          <div>
-            <label htmlFor="co-district" className="text-sm font-semibold">{t.districtLabel}</label>
-            <input id="co-district" value={district} onChange={(e) => { setDistrict(e.target.value); clearFieldErr('district'); }} placeholder={t.districtPh} className={`${inputCls} mt-2`} />
-            {fieldErrors.district && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.district}</p>}
-          </div>
-          <div>
-            <p className="text-sm font-semibold">{t.paymentMethod}</p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          </section>
+
+          {/* ২ · Shipping address */}
+          <section className={sectionCls} aria-label={t.coShipping}>
+            <SectionHead n={lang === 'bn' ? '২' : '2'} title={t.coShipping} />
+            <div className="mt-5 space-y-4">
+              <div>
+                <label htmlFor="co-address" className="text-sm font-semibold">{t.addressLabel}</label>
+                <textarea id="co-address" value={address} onChange={(e) => { setAddress(e.target.value); clearFieldErr('address'); }} placeholder={t.addressPh} rows={3} className={`${inputCls} mt-2 py-3`} />
+                {fieldErr('address')}
+              </div>
+              <div>
+                <label htmlFor="co-district" className="text-sm font-semibold">{t.districtLabel}</label>
+                <input id="co-district" value={district} onChange={(e) => { setDistrict(e.target.value); clearFieldErr('district'); }} placeholder={t.districtPh} className={`${inputCls} mt-2`} />
+                {fieldErr('district')}
+              </div>
+              <div>
+                <p className="text-sm font-semibold">{t.deliveryZone}</p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { key: 'inside', label: t.insideDhaka, fee: site.deliveryChargeInside },
+                      { key: 'outside', label: t.outsideDhaka, fee: site.deliveryChargeOutside },
+                    ] as const
+                  ).map((z) => (
+                    <button
+                      key={z.key}
+                      type="button"
+                      onClick={() => setDelivery(z.key)}
+                      aria-pressed={delivery === z.key}
+                      className={`min-h-14 rounded-2xl border px-3 py-2.5 text-center transition ${
+                        delivery === z.key
+                          ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20'
+                          : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
+                      }`}
+                    >
+                      <span className="block text-sm font-semibold">{z.label}</span>
+                      <span className="taka mt-0.5 block text-xs text-muted dark:text-[#9aa0a6]">{formatTaka(z.fee)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label htmlFor="co-notes" className="text-sm font-semibold">{t.orderNotes}</label>
+                <textarea id="co-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t.orderNotesPh} rows={2} className={`${inputCls} mt-2 py-3`} />
+              </div>
+            </div>
+          </section>
+
+          {/* ৩ · Payment */}
+          <section className={sectionCls} aria-label={t.coPayment}>
+            <SectionHead n={lang === 'bn' ? '৩' : '3'} title={t.coPayment} />
+            <div className="mt-5 space-y-2.5">
               {(
                 [
-                  { key: 'COD', label: t.payCOD, sub: t.payCODSub },
-                  { key: 'BKASH', label: t.payBkash, sub: '' },
-                  { key: 'NAGAD', label: t.payNagad, sub: '' },
+                  { key: 'COD', label: t.payCOD, sub: t.payCODSub, badge: t.payCODBadge },
+                  { key: 'BKASH', label: t.payBkash, sub: t.payBkashSub, badge: '' },
+                  { key: 'NAGAD', label: t.payNagad, sub: t.payNagadSub, badge: '' },
                 ] as const
               )
                 .filter((m) => showPayment(m.key))
@@ -438,20 +466,38 @@ export default function CheckoutView({
                   // cannot be ordered (P1-16) — the option stays disabled
                   // until Jaber sets the real number.
                   const noNumber = m.key !== 'COD' && !payNumberFor(m.key);
+                  const selected = payment === m.key;
                   return (
                     <button
                       key={m.key}
                       type="button"
                       disabled={noNumber}
+                      aria-pressed={selected}
                       onClick={() => setPayment(m.key)}
-                      className={`min-h-12 rounded-xl border px-3 py-2 text-left text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
-                        payment === m.key
-                          ? 'border-royal bg-royal-soft dark:border-[#0c96fe] dark:bg-[#0c63e5]/20'
+                      className={`flex min-h-14 w-full items-center gap-3 rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        selected
+                          ? 'border-royal bg-royal-soft ring-1 ring-royal dark:border-[#0c96fe] dark:bg-[#0c63e5]/20'
                           : 'border-line bg-white dark:border-[#2e3237] dark:bg-[#1d1f24]'
                       }`}
                     >
-                      {m.label}
-                      {m.sub && <span className="mt-0.5 block text-xs font-normal text-muted dark:text-[#9aa0a6]">{m.sub}</span>}
+                      <span
+                        className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${
+                          selected ? 'border-royal dark:border-[#0c96fe]' : 'border-line dark:border-[#2e3237]'
+                        }`}
+                      >
+                        {selected && <span className={`h-2.5 w-2.5 rounded-full ${payDot(m.key)}`} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                          {m.label}
+                          {m.badge && (
+                            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-accent-deep">
+                              {m.badge}
+                            </span>
+                          )}
+                        </span>
+                        {m.sub && <span className="mt-0.5 block text-xs text-muted dark:text-[#9aa0a6]">{m.sub}</span>}
+                      </span>
                     </button>
                   );
                 })}
@@ -459,41 +505,51 @@ export default function CheckoutView({
             {/* Shown only when the SELECTED method has no number set
                 (P3-14) — a COD order must not warn about bKash/Nagad. */}
             {payment !== 'COD' && !payNumberFor(payment) && (
-              <p className="mt-2 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.paymentNumberNotSet}</p>
+              <p className="mt-3 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.paymentNumberNotSet}</p>
             )}
             {payment !== 'COD' && (
-              <div className="mt-3 rounded-xl border border-line bg-white p-4 dark:border-[#2e3237] dark:bg-[#1d1f24]">
+              <div className="mt-4 rounded-2xl border border-line bg-stone p-4 dark:border-[#2e3237] dark:bg-[#26292e]">
                 {payNumber ? (
-                  <p className="text-sm">
-                    <span className="font-semibold">{payment === 'BKASH' ? 'bKash' : 'Nagad'}: </span>
-                    <span className="taka font-mono font-bold">{payNumber}</span>
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm">
+                      <span className="font-semibold">{payment === 'BKASH' ? 'bKash' : 'Nagad'}: </span>
+                      <span className="taka font-mono font-bold">{payNumber}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={copyPayNumber}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-xs font-semibold dark:border-[#2e3237] dark:bg-[#1d1f24]"
+                    >
+                      {copied ? <Check size={13} /> : <Copy size={13} />}
+                      {copied ? t.copiedLabel : t.copyNumber}
+                    </button>
+                  </div>
                 ) : (
                   <p className="text-sm font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.paymentNumberNotSet}</p>
                 )}
-                {payInstructions && <p className="mt-1 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{payInstructions}</p>}
-                <div className="mt-3 space-y-3">
+                {payInstructions && <p className="mt-2 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{payInstructions}</p>}
+                <p className="mt-2 flex items-start gap-1.5 text-xs font-semibold leading-relaxed text-pine dark:text-[#f0f2ed]">
+                  <Lock size={12} className="mt-0.5 shrink-0" />
+                  {t.paySafety}
+                </p>
+                <div className="mt-4 space-y-3">
                   <div>
                     <label htmlFor="co-sender" className="text-sm font-semibold">{t.senderNumber}</label>
                     <input id="co-sender" value={senderNumber} onChange={(e) => { setSenderNumber(e.target.value); clearFieldErr('sender'); }} placeholder={t.senderNumberPh} inputMode="tel" className={`${inputCls} mt-1.5`} />
-                    {fieldErrors.sender && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.sender}</p>}
+                    {fieldErr('sender')}
                   </div>
                   <div>
                     <label htmlFor="co-trx" className="text-sm font-semibold">{t.transactionId}</label>
                     <input id="co-trx" value={transactionId} onChange={(e) => { setTransactionId(e.target.value); clearFieldErr('trx'); }} placeholder={t.transactionIdPh} className={`${inputCls} mt-1.5`} />
-                    {fieldErrors.trx && <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-400">{fieldErrors.trx}</p>}
+                    {fieldErr('trx')}
                   </div>
                 </div>
               </div>
             )}
-          </div>
-          <div>
-            <label htmlFor="co-notes" className="text-sm font-semibold">{t.orderNotes}</label>
-            <textarea id="co-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t.orderNotesPh} rows={2} className={`${inputCls} mt-2 py-3`} />
-          </div>
+          </section>
 
           {missingUnreachable.length > 0 && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
               <p className="font-semibold text-red-800 dark:text-red-300">
                 {lang === 'bn' ? 'সার্ভারের সাথে যোগাযোগ হচ্ছে না' : 'Could not reach the server'}
               </p>
@@ -510,7 +566,7 @@ export default function CheckoutView({
             </div>
           )}
           {missingOption.length > 0 && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
               <p className="font-semibold text-red-800 dark:text-red-300">
                 {lang === 'bn' ? 'এই অপশনটি আর পাওয়া যাচ্ছে না' : 'This option is no longer available'}
               </p>
@@ -525,7 +581,7 @@ export default function CheckoutView({
             </div>
           )}
           {missingGone.length > 0 && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
               <p className="font-semibold text-red-800 dark:text-red-300">{t.productNotInAdminTitle}</p>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-red-700 dark:text-red-200">
                 {missingGone.map((m) => (
@@ -539,7 +595,7 @@ export default function CheckoutView({
               item changed, old → new price, and the new total. Tapping
               Place Order again continues at the new prices. */}
           {priceWarnings.length > 0 && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40" role="alert">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40" role="alert">
               <p className="font-semibold text-amber-800 dark:text-amber-300">
                 {lang === 'bn' ? 'দাম আপডেট হয়েছে' : 'Prices have been updated'}
               </p>
@@ -562,7 +618,7 @@ export default function CheckoutView({
             </div>
           )}
           {error && (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300" role="alert">
+            <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300" role="alert">
               {error}
             </p>
           )}
@@ -572,47 +628,87 @@ export default function CheckoutView({
           <button
             type="submit"
             disabled={busy !== 'idle'}
-            className="flex min-h-13 w-full items-center justify-center rounded-full bg-accent px-6 py-3.5 font-semibold text-white hover:bg-accent-deep disabled:opacity-60"
+            className="flex min-h-14 w-full items-center justify-center gap-2 rounded-full bg-accent px-6 py-4 text-base font-bold text-white shadow-lg shadow-accent/25 transition hover:bg-accent-deep disabled:opacity-60"
           >
-            {busy === 'idle' ? t.placeOrder : busy === 'resolving' ? t.resolvingProducts : t.placingOrder}
+            <Lock size={18} />
+            {busy === 'idle' ? (
+              <>
+                {t.placeOrder} · <span className="taka">{formatTaka(displayTotal)}</span>
+              </>
+            ) : busy === 'resolving' ? (
+              t.resolvingProducts
+            ) : (
+              t.placingOrder
+            )}
           </button>
+          <p className="text-center text-xs text-muted dark:text-[#9aa0a6]">{t.trustLine}</p>
         </form>
 
-        {/* Order summary */}
-        <aside className="h-fit rounded-2xl border border-line bg-white p-5 dark:border-[#2e3237] dark:bg-[#1d1f24] lg:sticky lg:top-24">
-          <h2 className="font-semibold">{t.orderSummary}</h2>
-          <ul className="mt-4 space-y-3">
-            {cart.map((i) => (
-              <li key={i.slug + i.color + i.size} className="flex items-center gap-3">
-                <img src={sizedImage(i.image, 600)} alt={i.name} className="h-14 w-14 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]" loading="lazy" decoding="async" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{lang === 'bn' ? i.nameBn : i.name}</p>
-                  <p className="text-xs text-muted dark:text-[#9aa0a6]">
-                    {lang === 'bn' ? i.colorBn : i.color} · {i.size} × {i.qty}
-                  </p>
-                </div>
-                <p className="taka text-sm font-bold">{formatTaka(i.price * i.qty)}</p>
-              </li>
-            ))}
-          </ul>
-          <dl className="mt-5 space-y-1.5 border-t border-line pt-4 text-sm dark:border-[#2e3237]">
-            <div className="flex justify-between">
-              <dt>{t.subtotal}</dt>
-              <dd className="taka font-bold">{formatTaka(subtotal)}</dd>
-            </div>
-            <div className="flex justify-between">
-              <dt>{t.deliveryFee}</dt>
-              <dd className="taka font-bold">{freeDelivery ? formatTaka(0) : formatTaka(deliveryFee)}</dd>
-            </div>
-            {freeDelivery && (
-              <p className="text-xs font-semibold text-[#15803d] dark:text-[#86efac]">✓ {t.freeDeliveryApplied}</p>
-            )}
-            <div className="flex justify-between border-t border-line pt-2 text-base dark:border-[#2e3237]">
-              <dt className="font-bold">{t.total}</dt>
-              <dd className="taka font-bold text-accent-deep">{formatTaka(total)}</dd>
-            </div>
-          </dl>
-          <p className="mt-3 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.noCard}</p>
+        {/* Order summary — first on mobile (collapsible), sticky rail on desktop */}
+        <aside className="order-first h-fit rounded-3xl border border-line bg-white p-5 shadow-sm dark:border-[#2e3237] dark:bg-[#1d1f24] lg:order-none lg:sticky lg:top-24">
+          <button
+            type="button"
+            onClick={() => setSummaryOpen((v) => !v)}
+            aria-expanded={summaryOpen}
+            className="flex w-full items-center justify-between gap-3 lg:cursor-default"
+          >
+            <span className="font-semibold">{t.orderSummary}</span>
+            <span className="flex items-center gap-2">
+              <span className="taka text-sm font-bold text-accent-deep">{formatTaka(total)}</span>
+              <ChevronDown size={18} className={`transition-transform lg:hidden ${summaryOpen ? 'rotate-180' : ''}`} />
+            </span>
+          </button>
+          <div className={summaryOpen ? 'mt-4' : 'mt-4 hidden lg:block'}>
+            <ul className="space-y-3">
+              {cart.map((i) => (
+                <li key={i.slug + i.color + i.size} className="flex items-center gap-3">
+                  <img src={sizedImage(i.image, 600)} alt={i.name} className="h-14 w-14 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]" loading="lazy" decoding="async" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold">{lang === 'bn' ? i.nameBn : i.name}</p>
+                    <p className="text-xs text-muted dark:text-[#9aa0a6]">
+                      {lang === 'bn' ? i.colorBn : i.color} · {i.size} × {i.qty}
+                    </p>
+                  </div>
+                  <p className="taka text-sm font-bold">{formatTaka(i.price * i.qty)}</p>
+                </li>
+              ))}
+            </ul>
+            <dl className="mt-5 space-y-1.5 border-t border-line pt-4 text-sm dark:border-[#2e3237]">
+              <div className="flex justify-between">
+                <dt>{t.subtotal}</dt>
+                <dd className="taka font-bold">{formatTaka(subtotal)}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt>{t.deliveryFee}</dt>
+                <dd className="taka font-bold">{freeDelivery ? formatTaka(0) : formatTaka(deliveryFee)}</dd>
+              </div>
+              {freeDelivery ? (
+                <p className="text-xs font-semibold text-[#15803d] dark:text-[#86efac]">✓ {t.freeDeliveryApplied}</p>
+              ) : (
+                freeDeliveryActive(site) &&
+                subtotal > 0 && (
+                  <div className="pt-1">
+                    <p className="text-xs text-muted dark:text-[#9aa0a6]">
+                      {lang === 'bn'
+                        ? `আর ${formatTaka(freeRemaining)} অর্ডার করলে ডেলিভারি ফ্রি`
+                        : `Add ${formatTaka(freeRemaining)} more for free delivery`}
+                    </p>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-stone-dark dark:bg-[#26292e]">
+                      <div className="h-full rounded-full bg-royal" style={{ width: `${freeProgress}%` }} />
+                    </div>
+                  </div>
+                )
+              )}
+              <div className="flex justify-between border-t border-line pt-2 text-base dark:border-[#2e3237]">
+                <dt className="font-bold">{t.total}</dt>
+                <dd className="taka font-bold text-accent-deep">{formatTaka(total)}</dd>
+              </div>
+            </dl>
+            <p className="mt-4 rounded-xl bg-[#f0fdf4] px-3 py-2.5 text-xs font-semibold leading-relaxed text-[#15803d] dark:bg-[#14532d]/40 dark:text-[#86efac]">
+              {t.deliveryPromise}
+            </p>
+            <p className="mt-3 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.noCard}</p>
+          </div>
         </aside>
       </div>
     </section>
