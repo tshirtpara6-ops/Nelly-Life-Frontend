@@ -46,6 +46,7 @@ import { applyPageSeo, seoForRoute } from './lib/seo';
 import { MAX_QTY_PER_LINE, type CartItem } from './lib/cart';
 import { parseHash, go, type Route } from './lib/routing';
 import { ProductCard } from './lib/productUi';
+import { quickAddVariant, sizeAvailableFor } from './lib/availability';
 import { sizedImage } from './lib/cloudinary';
 
 const TrackOrderPage = lazy(() =>
@@ -207,6 +208,11 @@ export default function App() {
       flagDemoNote(p);
       return;
     }
+    // Sold-out defence (রূপ, 2026-12-02): a dead variant can never
+    // enter the cart from ANY path. The buttons are disabled when sold
+    // out; this is the second line, so no code path can add what the
+    // shopper could not pick.
+    if (!sizeAvailableFor(p, color.name, size)) return;
     const key = p.slug + '|' + color.name + '|' + size;
     setCart((prev) => {
       const found = prev.find((i) => i.slug + '|' + i.color + '|' + i.size === key);
@@ -320,7 +326,13 @@ export default function App() {
             key={`${route.category ?? ''}|${route.audience ?? ''}|${route.group ?? ''}`}
             t={t}
             lang={lang}
-            onAdd={(p) => addToCart(p, p.colors[0], p.sizes[0])}
+            onAdd={(p) => {
+              // Quick-add: first colour with a live size (রূপ) — never
+              // a dead size. Fully sold out → nothing (the card button
+              // is disabled then).
+              const v = quickAddVariant(p);
+              if (v) addToCart(p, v.color, v.size);
+            }}
             added={added}
             demoNote={demoNote}
             site={site}
