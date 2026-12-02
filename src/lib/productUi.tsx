@@ -7,6 +7,7 @@ import { colorHex, formatTaka, type Product, type ProductColor } from '../data/p
 import type { Lang } from '../i18n';
 import type { SiteSettings } from '../siteSettings';
 import { sizedImage } from './cloudinary';
+import { isFullySoldOut } from './availability';
 
 export function discountOf(p: Product): { pct: number; save: number } | null {
   if (!p.compareAt || p.compareAt <= p.price) return null;
@@ -47,6 +48,11 @@ export function ProductCard({
   site: SiteSettings;
 }) {
   const disc = discountOf(product);
+  // Fully sold out (রূপ, 2026-12-02): no colour has a live size, so
+  // the quick-add is disabled and shows "শেষ" in the same greyed
+  // language as the product page's sold-out sizes — it can never add
+  // a dead size.
+  const soldOut = isFullySoldOut(product);
   // "Free Delivery" tag — only when this product alone reaches the
   // free-delivery threshold (subtotal-based; 4 of the 5 do today).
   const freeDeliveryTag = product.price >= site.freeDeliveryMin;
@@ -102,15 +108,25 @@ export function ProductCard({
                 </>
               )}
             </p>
-            <button
-              onClick={() => onAdd(product)}
-              aria-label={t.addToCart}
-              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white ${
-                added ? 'bg-[#059669]' : 'bg-ink hover:bg-pine dark:bg-[#f0f2ed] dark:text-[#161a1d] dark:hover:bg-white'
-              }`}
-            >
-              {added ? <Check size={17} /> : <ShoppingBag size={17} />}
-            </button>
+            {soldOut ? (
+              <button
+                disabled
+                aria-label={t.soldOutShort}
+                className="inline-flex h-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full border border-line bg-stone px-3 text-xs font-bold text-muted/60 opacity-60 dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#9aa0a6]/60"
+              >
+                {t.soldOutShort}
+              </button>
+            ) : (
+              <button
+                onClick={() => onAdd(product)}
+                aria-label={t.addToCart}
+                className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white ${
+                  added ? 'bg-[#059669]' : 'bg-ink hover:bg-pine dark:bg-[#f0f2ed] dark:text-[#161a1d] dark:hover:bg-white'
+                }`}
+              >
+                {added ? <Check size={17} /> : <ShoppingBag size={17} />}
+              </button>
+            )}
           </div>
           {demoNote && (
             <p className="mt-2 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">
@@ -159,10 +175,16 @@ export function ProductCard({
         <div className="mt-4 flex gap-2">
           <button
             onClick={() => onAdd(product)}
-            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-accent px-3 text-sm font-semibold text-white hover:bg-accent-deep"
+            disabled={soldOut}
+            aria-label={soldOut ? t.soldOutShort : t.addToCart}
+            className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-3 text-sm font-semibold ${
+              soldOut
+                ? 'cursor-not-allowed border border-line bg-stone text-muted/60 opacity-60 dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#9aa0a6]/60'
+                : 'bg-accent text-white hover:bg-accent-deep'
+            }`}
           >
             {added ? <Check size={16} /> : <ShoppingBag size={16} />}
-            {added ? (lang === 'bn' ? 'যোগ হয়েছে' : 'Added') : t.addToCart}
+            {added ? (lang === 'bn' ? 'যোগ হয়েছে' : 'Added') : soldOut ? t.soldOutShort : t.addToCart}
           </button>
           <a
             href={`#/product/${product.slug}`}
