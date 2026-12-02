@@ -11,7 +11,7 @@
 // get a 30s timeout (a cold start takes ~25s; checkout uses 30s too)
 // and surface a plain network error on abort.
 
-import { RENDER_ORIGIN } from '../siteSettings';
+import { RENDER_ORIGIN, getPreviewToken } from '../siteSettings';
 
 export type OrderStatus =
   | 'NEW'
@@ -95,9 +95,19 @@ async function postJson<T>(path: string, body: unknown): Promise<{ ok: boolean; 
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
+    // Track-order demo gate (2026-12-02): the stored preview token rides
+    // as X-Preview-Token — the same token the shop listing/checkout use —
+    // so a demo order resolves only in Jaber's demo browser. Without a
+    // token the header is absent and the server answers 404 for demos,
+    // exactly like a non-existent order. Real orders are unaffected.
+    // (The header is already on the server's CORS allow-list.)
+    const previewToken = getPreviewToken();
     const res = await fetch(`${RENDER_ORIGIN}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(previewToken ? { 'X-Preview-Token': previewToken } : {}),
+      },
       body: JSON.stringify(body),
       signal: ctrl.signal,
     });
