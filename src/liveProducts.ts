@@ -252,6 +252,12 @@ export function adminDetailToProduct(card: AdminListCard, detail: AdminDetail): 
   const colors: ProductColor[] = [];
   const sizes: string[] = [];
   const galleryPool: string[] = [];
+  // Per-combination availability (রূপ, 2026-12-02): the admin sends
+  // per-colour sizes WITH stock, but the old conversion threw the stock
+  // away and flattened sizes to plain strings — so a dead size could be
+  // picked and only fail at checkout. Keep both, exactly as sent.
+  const variantSizes: Record<string, string[]> = {};
+  const variantStock: Record<string, Record<string, number>> = {};
   for (const c of colorsRaw) {
     if (!isNonEmptyString(c.colorName)) continue;
     const colorName = (c.colorName as string).trim();
@@ -268,6 +274,20 @@ export function adminDetailToProduct(card: AdminListCard, detail: AdminDetail): 
     colors.push({ name: colorName, nameBn: colorName, image: imgs[0] });
     for (const s of uniqueSizes) if (!sizes.includes(s)) sizes.push(s);
     galleryPool.push(...imgs);
+    variantSizes[colorName] = uniqueSizes;
+    // Stock only when the admin sent a real number (>= 0). Anything
+    // else means "unknown" — the size stays available, as before.
+    const stockMap: Record<string, number> = {};
+    let sawStock = false;
+    for (const s of Array.isArray(c.sizes) ? c.sizes : []) {
+      if (!isNonEmptyString(s.size)) continue;
+      const st = (s as { stock?: unknown }).stock;
+      if (typeof st === 'number' && Number.isFinite(st) && st >= 0) {
+        stockMap[(s.size as string).trim()] = Math.floor(st);
+        sawStock = true;
+      }
+    }
+    if (sawStock) variantStock[colorName] = stockMap;
   }
   if (colors.length === 0 || sizes.length === 0) return null;
   const gallery = dedupeKeepOrder([
@@ -315,6 +335,8 @@ export function adminDetailToProduct(card: AdminListCard, detail: AdminDetail): 
     gallery,
     colors,
     sizes,
+    ...(Object.keys(variantSizes).length > 0 ? { variantSizes } : {}),
+    ...(Object.keys(variantStock).length > 0 ? { variantStock } : {}),
   };
 }
 
