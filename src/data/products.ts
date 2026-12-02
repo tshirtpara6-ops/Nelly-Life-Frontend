@@ -67,6 +67,26 @@ export interface Product {
   gallery: string[];
   colors: ProductColor[];
   sizes: string[];
+  /**
+   * Per-colour sizes, as the admin actually stocks them (রূপ, 2026-12-02):
+   * colour name -> the sizes that colour comes in. Only present for live
+   * admin products; built-ins carry the flat `sizes` list only.
+   */
+  variantSizes?: Record<string, string[]>;
+  /**
+   * Per-combination stock, as the admin actually sends it: colour name ->
+   * size -> units in stock. A size with stock 0 is out for that colour;
+   * a size with NO entry here has unknown stock and is treated as
+   * available (today's behaviour). Never invented — only admin numbers.
+   */
+  variantStock?: Record<string, Record<string, number>>;
+  /**
+   * Real review data ONLY (রূপ, 2026-12-02): the rating row renders only
+   * when both exist. No reviews exist today, so nothing renders — no
+   * invented stars, ever.
+   */
+  rating?: number;
+  reviewCount?: number;
 }
 
 export const PRODUCTS: Product[] = [
