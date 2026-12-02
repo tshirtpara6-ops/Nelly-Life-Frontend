@@ -1,4 +1,4 @@
-// Site Settings — live values from the Nelly Life admin (Render).
+// Site Settings — live values from the Neyli Life admin (Render).
 // Copied pattern from the gateway (fixed/src/siteSettings.ts):
 // FALLBACK FIRST — the shop renders instantly from DEFAULT_SITE_SETTINGS.
 // The fetch runs in the background with a short timeout (Render free
@@ -46,6 +46,9 @@ export interface SiteSettings {
   deliveryChargeInside: number;
   deliveryChargeOutside: number;
   freeDeliveryMin: number; // subtotal >= this → ৳0 delivery (shop-side)
+  // Free-delivery master switch from admin Settings (Jaber, 2026-12-02):
+  // OFF = no free delivery anywhere on the shop. Default true.
+  freeDeliveryEnabled: boolean;
   // Manual payments — numbers shown ONLY when real (no placeholder).
   bkashNumber: string; // '' = not set yet
   bkashInstructions: string;
@@ -109,6 +112,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   deliveryChargeInside: 80,
   deliveryChargeOutside: 130,
   freeDeliveryMin: 1300,
+  freeDeliveryEnabled: true,
   bkashNumber: '',
   bkashInstructions: '',
   nagadNumber: '',
@@ -320,6 +324,9 @@ export function sanitizeSettings(raw: unknown, opts?: { fromCache?: boolean }): 
     deliveryChargeInside: money('deliveryChargeInside'),
     deliveryChargeOutside: money('deliveryChargeOutside'),
     freeDeliveryMin: money('freeDeliveryMin'),
+    // Missing flag = ON (default), so old server payloads keep today's
+    // behaviour; only an explicit false/0 turns it off.
+    freeDeliveryEnabled: r.freeDeliveryEnabled !== false && r.freeDeliveryEnabled !== 0,
     bkashNumber: isRealPaymentNumber(r.bkashNumber) ? (r.bkashNumber as string).trim() : '',
     bkashInstructions: text('bkashInstructions', ''),
     nagadNumber: isRealPaymentNumber(r.nagadNumber) ? (r.nagadNumber as string).trim() : '',
@@ -472,16 +479,44 @@ export function useSiteSettings(): { settings: SiteSettings; loaded: boolean } {
   return { settings, loaded };
 }
 
+/** Free delivery is ON only when the admin switch is on AND a threshold
+    is set (min > 0). OFF = switch false OR min 0 — the old "type 0 to
+    turn it off" behaviour is preserved alongside the switch. */
+export function freeDeliveryActive(settings: SiteSettings): boolean {
+  return settings.freeDeliveryEnabled !== false && settings.freeDeliveryMin > 0;
+}
+
+/** Order-level free delivery (Jaber, 2026-12-02) — the ONE shop-side
+    rule, mirroring the server (admin db.ts isFreeDeliveryOrder): the
+    master switch must be ON and a threshold set; then the order ships
+    free when the subtotal reaches the threshold OR every item is a
+    free-delivery product. Master switch OFF means no free delivery
+    anywhere, even for flagged products. */
+export function orderShipsFree(
+  settings: SiteSettings,
+  subtotal: number,
+  allItemsFree = false,
+): boolean {
+  return (
+    subtotal > 0 &&
+    freeDeliveryActive(settings) &&
+    (subtotal >= settings.freeDeliveryMin || allItemsFree)
+  );
+}
+
 /** Shop-side delivery fee from settings: free when the subtotal reaches
-    the threshold, otherwise the settings fee for the zone. Mirrors the
-    server rule (db.ts:2813): free ONLY when min > 0 AND subtotal >= min
-    — a min of 0 means free delivery is OFF, not "everything is free". */
+    the threshold OR every item is a free-delivery product, otherwise the
+    settings fee for the zone. Mirrors the server rule (db.ts
+    isFreeDeliveryOrder): free ONLY when the switch is ON and min > 0
+    AND (subtotal >= min OR all items free) — a min of 0, or the switch
+    OFF, means free delivery is OFF, not "everything is free". */
 export function deliveryFeeFor(
   settings: SiteSettings,
   subtotal: number,
   zone: 'inside' | 'outside',
+  allItemsFree = false,
 ): number {
   if (subtotal <= 0) return 0;
-  if (settings.freeDeliveryMin > 0 && subtotal >= settings.freeDeliveryMin) return 0;
+  if (orderShipsFree(settings, subtotal, allItemsFree)) return 0;
   return zone === 'inside' ? settings.deliveryChargeInside : settings.deliveryChargeOutside;
 }
