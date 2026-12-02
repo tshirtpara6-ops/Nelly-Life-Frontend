@@ -11,11 +11,18 @@
 // order code + the mobile number used at checkout, exactly as the
 // server requires (phone must match; wrong phone → 404, no hint
 // whether the code exists). No WhatsApp anywhere.
+//
+// DESIGN (রূপ, 2026-12-02 — Jaber's rules): status first, then the
+// order. Lookup = one quiet card, no subtitle, no privacy paragraph,
+// no repeated heading. Result = one big status word + a clean
+// progress line, then items, delivery and history — nothing else.
+// No unnecessary text anywhere on this page.
 
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Clock,
   Package,
@@ -78,6 +85,21 @@ function statusBadgeClass(status: OrderStatus): string {
       return 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300';
     default:
       return 'border-line bg-stone text-ink-soft dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#c9cdc4]';
+  }
+}
+
+function stepIcon(step: OrderStatus) {
+  switch (step) {
+    case 'SHIPPED':
+      return Truck;
+    case 'DELIVERED':
+      return CheckCircle2;
+    case 'PROCESSING':
+      return Package;
+    case 'CONFIRMED':
+      return ShieldCheck;
+    default:
+      return Clock;
   }
 }
 
@@ -305,32 +327,32 @@ export function TrackOrderPage({
   const activeStepIndex = trackedOrder
     ? TIMELINE_STEPS.indexOf(trackedOrder.orderStatus)
     : -1;
+  const showStepper =
+    trackedOrder !== null &&
+    trackedOrder.orderStatus !== 'CANCELLED' &&
+    trackedOrder.orderStatus !== 'RETURNED';
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-14">
-      <div className="mb-8">
-        <p className="text-xs font-semibold text-royal dark:text-[#0c96fe]">{t.track_eyebrow}</p>
-        <h1 className="font-display mt-1 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">
-          {t.track_heading}
-        </h1>
-        <p className="mt-2 text-xs leading-relaxed text-muted dark:text-[#9aa0a6] sm:text-sm">
-          {t.track_subtitle}
-        </p>
-      </div>
-
+    <div
+      className={
+        trackedOrder
+          ? 'mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-12'
+          : 'mx-auto max-w-xl px-4 py-12 sm:px-6 sm:py-16'
+      }
+    >
       {!trackedOrder ? (
-        <section className={cardCls}>
-          <div className="mb-5">
-            <h2 className="font-display text-xl font-semibold text-pine dark:text-[#f0f2ed]">
+        <>
+          <div className="mb-7 text-center">
+            <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c96fe]/15 dark:text-[#0c96fe]">
+              <Package className="h-6 w-6" />
+            </span>
+            <h1 className="font-display mt-4 text-3xl font-semibold text-pine dark:text-[#f0f2ed] sm:text-4xl">
               {t.track_heading}
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">
-              {t.track_subtitle}
-            </p>
+            </h1>
           </div>
 
-          <form onSubmit={handleVerifyAndTrack} className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <section className={cardCls}>
+            <form onSubmit={handleVerifyAndTrack} className="space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-ink-soft dark:text-[#c9cdc4]">
                   {t.track_orderIdLabel}
@@ -357,37 +379,31 @@ export function TrackOrderPage({
                   className={`${inputCls} font-mono`}
                 />
               </div>
-            </div>
 
-            {errorMsg && (
-              <div className="flex items-start gap-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-3 text-xs text-rose-700 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
+              {errorMsg && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-3 text-xs text-rose-700 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
 
-            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
-              <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted dark:text-[#9aa0a6]">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-royal dark:text-[#0c96fe]" />
-                <span>{t.track_verificationNote}</span>
-              </p>
               <button
                 type="submit"
                 disabled={loading}
-                className="inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-royal px-6 text-sm font-semibold text-white transition-colors hover:bg-[#0a54c4] disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-royal px-6 text-sm font-semibold text-white transition-colors hover:bg-[#0a54c4] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Search className="h-4 w-4" />
                 <span>{loading ? t.track_verifyingBtn : t.track_verifyBtn}</span>
               </button>
-            </div>
 
-            {loading && waking && (
-              <p className="text-[11px] leading-relaxed text-muted dark:text-[#9aa0a6]">
-                {t.serverWaking}
-              </p>
-            )}
-          </form>
-        </section>
+              {loading && waking && (
+                <p className="text-center text-[11px] leading-relaxed text-muted dark:text-[#9aa0a6]">
+                  {t.serverWaking}
+                </p>
+              )}
+            </form>
+          </section>
+        </>
       ) : (
         <div className="space-y-6">
           {cancelSuccess && (
@@ -397,9 +413,9 @@ export function TrackOrderPage({
             </div>
           )}
 
-          {/* Order summary */}
+          {/* Status hero — order code, one big status word, progress */}
           <section className={cardCls}>
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5 dark:border-[#2e3237]">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] text-muted dark:text-[#9aa0a6]">{t.track_orderIdTitle}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-3">
@@ -412,12 +428,6 @@ export function TrackOrderPage({
                     {statusLabel(trackedOrder.orderStatus)}
                   </span>
                 </div>
-                <p className="mt-1.5 text-xs text-muted dark:text-[#9aa0a6]">
-                  {t.track_orderDateTitle}:{' '}
-                  <span className="font-medium text-ink dark:text-[#f0f2ed]">
-                    {formatTrackDate(trackedOrder.createdAt, lang)}
-                  </span>
-                </p>
               </div>
               <button
                 type="button"
@@ -429,153 +439,175 @@ export function TrackOrderPage({
               </button>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-4 text-xs sm:grid-cols-3">
-              <div>
-                <p className="text-muted dark:text-[#9aa0a6]">{t.track_paymentMethodTitle}</p>
-                <p className="mt-1 font-medium text-ink dark:text-[#f0f2ed]">
-                  {t[`track_pay_${trackedOrder.paymentMethod}`]}
-                </p>
-              </div>
-              <div>
-                <p className="text-muted dark:text-[#9aa0a6]">{t.track_paymentStatusTitle}</p>
-                <p className="mt-1 font-semibold text-royal dark:text-[#0c96fe]">
-                  {t[`track_payStatus_${trackedOrder.paymentStatus}`]}
-                </p>
-              </div>
-              <div>
-                <p className="text-muted dark:text-[#9aa0a6]">{t.track_refundStatusTitle}</p>
-                <p className="mt-1 font-medium text-ink dark:text-[#f0f2ed]">
-                  {t[`track_refund_${trackedOrder.refundStatus}`]}
-                </p>
-              </div>
-            </div>
+            <p className="font-display mt-5 text-2xl font-semibold leading-snug text-pine dark:text-[#f0f2ed] sm:text-[28px]">
+              {statusLabel(trackedOrder.orderStatus)}
+            </p>
+            <p className="mt-1.5 text-xs text-muted dark:text-[#9aa0a6]">
+              {formatTrackDate(trackedOrder.createdAt, lang)} ·{' '}
+              {t[`track_pay_${trackedOrder.paymentMethod}`]} ·{' '}
+              {t[`track_payStatus_${trackedOrder.paymentStatus}`]}
+            </p>
+            {trackedOrder.refundStatus === 'PENDING' && (
+              <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+                {t.track_refundPendingNotice}
+              </p>
+            )}
+            {trackedOrder.refundStatus === 'REFUNDED' && (
+              <p className="mt-2 text-xs font-medium text-royal dark:text-[#0c96fe]">
+                {t.track_refundCompletedNotice}
+              </p>
+            )}
 
-            {/* 5-step progress */}
-            {trackedOrder.orderStatus !== 'CANCELLED' &&
-              trackedOrder.orderStatus !== 'RETURNED' && (
-                <div className="mt-7 border-t border-line pt-6 dark:border-[#2e3237]">
-                  <p className="mb-4 text-xs font-medium text-ink-soft dark:text-[#c9cdc4]">
-                    {t.track_timelineHeading}
-                  </p>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            {showStepper && (
+              <>
+                {/* Desktop / tablet: horizontal progress line */}
+                <div className="mt-8 hidden sm:block">
+                  <div className="flex items-start">
                     {TIMELINE_STEPS.map((step, idx) => {
                       const completed = activeStepIndex >= idx;
                       const current = activeStepIndex === idx;
-                      const StepIcon =
-                        step === 'SHIPPED'
-                          ? Truck
-                          : step === 'DELIVERED'
-                            ? CheckCircle2
-                            : step === 'PROCESSING'
-                              ? Package
-                              : step === 'CONFIRMED'
-                                ? ShieldCheck
-                                : Clock;
+                      const StepIcon = stepIcon(step);
+                      const leftDone = idx > 0 && activeStepIndex >= idx;
+                      const rightDone = activeStepIndex > idx;
                       return (
-                        <div
-                          key={step}
-                          className={`rounded-lg border p-3 transition-colors ${
-                            current
-                              ? 'border-royal bg-royal text-white'
-                              : completed
-                                ? 'border-[#0C96FE]/70 bg-[#0C96FE]/10 dark:bg-[#0c96fe]/10'
-                                : 'border-line bg-stone opacity-75 dark:border-[#2e3237] dark:bg-[#26292e]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <StepIcon
-                              className={`h-4 w-4 shrink-0 ${
-                                current
-                                  ? 'text-white'
-                                  : completed
-                                    ? 'text-royal dark:text-[#0c96fe]'
-                                    : 'text-muted dark:text-[#9aa0a6]'
-                              }`}
+                        <div key={step} className="flex flex-1 flex-col items-center">
+                          <div className="flex w-full items-center">
+                            <span
+                              className={`h-px flex-1 ${leftDone ? 'bg-royal' : 'bg-line dark:bg-[#2e3237]'} ${idx === 0 ? 'opacity-0' : ''}`}
                             />
                             <span
-                              className={`text-[11px] font-medium ${
+                              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${
                                 current
-                                  ? 'font-semibold text-white'
+                                  ? 'bg-royal text-white ring-4 ring-royal/15'
                                   : completed
-                                    ? 'text-ink dark:text-[#f0f2ed]'
-                                    : 'text-muted dark:text-[#9aa0a6]'
+                                    ? 'bg-royal text-white'
+                                    : 'border border-line bg-stone text-muted dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#9aa0a6]'
                               }`}
                             >
-                              {stepLabel(step)}
+                              {completed && !current ? (
+                                <Check className="h-4 w-4" />
+                              ) : (
+                                <StepIcon className="h-4 w-4" />
+                              )}
                             </span>
+                            <span
+                              className={`h-px flex-1 ${rightDone ? 'bg-royal' : 'bg-line dark:bg-[#2e3237]'} ${idx === TIMELINE_STEPS.length - 1 ? 'opacity-0' : ''}`}
+                            />
                           </div>
+                          <span
+                            className={`mt-2.5 text-center text-[11px] leading-tight ${
+                              current
+                                ? 'font-semibold text-ink dark:text-[#f0f2ed]'
+                                : completed
+                                  ? 'font-medium text-ink-soft dark:text-[#c9cdc4]'
+                                  : 'text-muted dark:text-[#9aa0a6]'
+                            }`}
+                          >
+                            {stepLabel(step)}
+                          </span>
                         </div>
                       );
                     })}
                   </div>
                 </div>
-              )}
 
-            {/* Cancelled banner */}
-            {trackedOrder.orderStatus === 'CANCELLED' && (
-              <div className="mt-6 rounded-lg border border-rose-300 bg-rose-50 p-4 text-xs dark:border-rose-800 dark:bg-rose-950">
-                <div className="flex items-start gap-2.5">
-                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-                  <div className="space-y-1.5">
-                    <p className="font-semibold text-rose-800 dark:text-rose-200">
-                      {t.track_cancelledSummaryTitle}
+                {/* Mobile: vertical progress line */}
+                <ol className="mt-7 sm:hidden">
+                  {TIMELINE_STEPS.map((step, idx) => {
+                    const completed = activeStepIndex >= idx;
+                    const current = activeStepIndex === idx;
+                    const StepIcon = stepIcon(step);
+                    const railDone = activeStepIndex > idx;
+                    return (
+                      <li key={step} className="relative flex gap-3 pb-5 last:pb-0">
+                        {idx < TIMELINE_STEPS.length - 1 && (
+                          <span
+                            className={`absolute left-[15px] top-8 h-[calc(100%-32px)] w-px ${railDone ? 'bg-royal' : 'bg-line dark:bg-[#2e3237]'}`}
+                          />
+                        )}
+                        <span
+                          className={`relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-full ${
+                            current
+                              ? 'bg-royal text-white ring-4 ring-royal/15'
+                              : completed
+                                ? 'bg-royal text-white'
+                                : 'border border-line bg-stone text-muted dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#9aa0a6]'
+                          }`}
+                        >
+                          {completed && !current ? (
+                            <Check className="h-4 w-4" />
+                          ) : (
+                            <StepIcon className="h-4 w-4" />
+                          )}
+                        </span>
+                        <span
+                          className={`pt-1.5 text-sm ${
+                            current
+                              ? 'font-semibold text-ink dark:text-[#f0f2ed]'
+                              : completed
+                                ? 'font-medium text-ink-soft dark:text-[#c9cdc4]'
+                                : 'text-muted dark:text-[#9aa0a6]'
+                          }`}
+                        >
+                          {stepLabel(step)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </>
+            )}
+          </section>
+
+          {/* Cancelled banner */}
+          {trackedOrder.orderStatus === 'CANCELLED' && (
+            <section className="rounded-2xl border border-rose-300 bg-rose-50 p-5 text-xs dark:border-rose-800 dark:bg-rose-950">
+              <div className="flex items-start gap-2.5">
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <div className="space-y-1.5">
+                  <p className="font-semibold text-rose-800 dark:text-rose-200">
+                    {t.track_cancelledSummaryTitle}
+                  </p>
+                  {trackedOrder.cancellationReason && (
+                    <p className="text-ink dark:text-[#f0f2ed]">
+                      <span className="text-muted dark:text-[#9aa0a6]">
+                        {t.track_cancellationReasonLabel}:{' '}
+                      </span>
+                      {trackedOrder.cancellationReason}
                     </p>
-                    {trackedOrder.cancellationReason && (
-                      <p className="text-ink dark:text-[#f0f2ed]">
-                        <span className="text-muted dark:text-[#9aa0a6]">
-                          {t.track_cancellationReasonLabel}:{' '}
-                        </span>
-                        {trackedOrder.cancellationReason}
-                      </p>
+                  )}
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-muted dark:text-[#9aa0a6]">
+                    {trackedOrder.cancellationSource && (
+                      <span>
+                        {t.track_cancellationSourceLabel}:{' '}
+                        <strong className="text-ink dark:text-[#f0f2ed]">
+                          {trackedOrder.cancellationSource === 'CUSTOMER'
+                            ? t.track_sourceCustomer
+                            : t.track_sourceStaff}
+                        </strong>
+                      </span>
                     )}
-                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-muted dark:text-[#9aa0a6]">
-                      {trackedOrder.cancellationSource && (
-                        <span>
-                          {t.track_cancellationSourceLabel}:{' '}
-                          <strong className="text-ink dark:text-[#f0f2ed]">
-                            {trackedOrder.cancellationSource === 'CUSTOMER'
-                              ? t.track_sourceCustomer
-                              : t.track_sourceStaff}
-                          </strong>
-                        </span>
-                      )}
-                      {trackedOrder.cancelledAt && (
-                        <span>
-                          {t.track_cancelledAtLabel}:{' '}
-                          <strong className="font-mono text-ink dark:text-[#f0f2ed]">
-                            {formatTrackDate(trackedOrder.cancelledAt, lang)}
-                          </strong>
-                        </span>
-                      )}
-                    </div>
-                    {trackedOrder.refundStatus === 'PENDING' && (
-                      <p className="pt-1 font-medium text-amber-700 dark:text-amber-300">
-                        {t.track_refundPendingNotice}
-                      </p>
-                    )}
-                    {trackedOrder.refundStatus === 'REFUNDED' && (
-                      <p className="pt-1 font-medium text-royal dark:text-[#0c96fe]">
-                        {t.track_refundCompletedNotice}
-                      </p>
+                    {trackedOrder.cancelledAt && (
+                      <span>
+                        {t.track_cancelledAtLabel}:{' '}
+                        <strong className="font-mono text-ink dark:text-[#f0f2ed]">
+                          {formatTrackDate(trackedOrder.cancelledAt, lang)}
+                        </strong>
+                      </span>
                     )}
                   </div>
                 </div>
               </div>
-            )}
-          </section>
+            </section>
+          )}
 
           {/* Cancel — eligibility / blocked states */}
           {trackedOrder.canCancel ? (
             <section className={cardCls}>
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">
-                    {t.track_cancelCardTitle}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">
-                    {t.track_cancelEligibleDesc}
-                  </p>
-                </div>
+                <h3 className="text-sm font-semibold text-pine dark:text-[#f0f2ed]">
+                  {t.track_cancelCardTitle}
+                </h3>
                 <button
                   type="button"
                   onClick={() => {
@@ -639,124 +671,126 @@ export function TrackOrderPage({
             </section>
           ) : null}
 
-          {/* Items + delivery */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
-            <section className={`${cardCls} lg:col-span-3`}>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-royal dark:text-[#0c96fe]">
-                {t.track_itemsHeading}
-              </h3>
-              <div className="mt-4 divide-y divide-line dark:divide-[#2e3237]">
-                {trackedOrder.items.map((item) => (
-                  <div key={item.id} className="flex items-center gap-3 py-3 first:pt-0">
-                    <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg border border-line bg-stone dark:border-[#2e3237] dark:bg-[#26292e]">
-                      {item.productImage && /^https?:\/\//.test(item.productImage) ? (
-                        <img
-                          src={sizedImage(item.productImage, 600)}
-                          alt={item.productName}
-                          className="h-full w-full object-contain"
-                          loading="lazy"
-                          decoding="async"
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        <Package className="h-5 w-5 text-muted dark:text-[#9aa0a6]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <a
-                        href={`#/product/${encodeURIComponent(item.productSlug)}`}
-                        className="block truncate text-xs font-medium text-ink hover:text-royal dark:text-[#f0f2ed] dark:hover:text-[#0c96fe]"
-                      >
-                        {item.productName}
-                      </a>
-                      <p className="mt-0.5 text-[11px] text-muted dark:text-[#9aa0a6]">
-                        {item.colorName} · {t.track_sizeLabel} {item.size} · {t.track_qtyLabel}{' '}
-                        {item.quantity}
-                      </p>
-                    </div>
-                    <p className="taka text-xs font-medium text-ink dark:text-[#f0f2ed]">
-                      {formatTaka(item.lineTotal)}
+          {/* Items + totals */}
+          <section className={cardCls}>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-royal dark:text-[#0c96fe]">
+              {t.track_itemsHeading}
+            </h3>
+            <div className="mt-4 divide-y divide-line dark:divide-[#2e3237]">
+              {trackedOrder.items.map((item) => (
+                <div key={item.id} className="flex items-center gap-3 py-3 first:pt-0">
+                  <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg border border-line bg-stone dark:border-[#2e3237] dark:bg-[#26292e]">
+                    {item.productImage && /^https?:\/\//.test(item.productImage) ? (
+                      <img
+                        src={sizedImage(item.productImage, 600)}
+                        alt={item.productName}
+                        className="h-full w-full object-contain"
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <Package className="h-5 w-5 text-muted dark:text-[#9aa0a6]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={`#/product/${encodeURIComponent(item.productSlug)}`}
+                      className="block truncate text-xs font-medium text-ink hover:text-royal dark:text-[#f0f2ed] dark:hover:text-[#0c96fe]"
+                    >
+                      {item.productName}
+                    </a>
+                    <p className="mt-0.5 text-[11px] text-muted dark:text-[#9aa0a6]">
+                      {item.colorName} · {t.track_sizeLabel} {item.size} · {t.track_qtyLabel}{' '}
+                      {item.quantity}
                     </p>
                   </div>
-                ))}
+                  <p className="taka text-xs font-medium text-ink dark:text-[#f0f2ed]">
+                    {formatTaka(item.lineTotal)}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 space-y-2 border-t border-line pt-4 text-xs dark:border-[#2e3237]">
+              <div className="flex justify-between text-muted dark:text-[#9aa0a6]">
+                <span>{t.track_subtotalLabel}</span>
+                <span className="taka text-ink dark:text-[#f0f2ed]">
+                  {formatTaka(trackedOrder.subtotal)}
+                </span>
               </div>
-              <div className="mt-4 space-y-2 border-t border-line pt-4 text-xs dark:border-[#2e3237]">
-                <div className="flex justify-between text-muted dark:text-[#9aa0a6]">
-                  <span>{t.track_subtotalLabel}</span>
-                  <span className="taka text-ink dark:text-[#f0f2ed]">
-                    {formatTaka(trackedOrder.subtotal)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted dark:text-[#9aa0a6]">
-                  <span>
-                    {t.track_deliveryChargeLabel} ({localizedDistrict})
-                  </span>
-                  <span className="taka text-ink dark:text-[#f0f2ed]">
-                    {formatTaka(trackedOrder.deliveryCharge)}
-                  </span>
-                </div>
-                <div className="flex justify-between border-t border-line pt-2.5 text-sm font-semibold text-ink dark:border-[#2e3237] dark:text-[#f0f2ed]">
-                  <span>{t.track_totalLabel}</span>
-                  <span className="taka text-royal dark:text-[#0c96fe]">
-                    {formatTaka(trackedOrder.totalAmount)}
-                  </span>
-                </div>
+              <div className="flex justify-between text-muted dark:text-[#9aa0a6]">
+                <span>
+                  {t.track_deliveryChargeLabel} ({localizedDistrict})
+                </span>
+                <span className="taka text-ink dark:text-[#f0f2ed]">
+                  {formatTaka(trackedOrder.deliveryCharge)}
+                </span>
               </div>
+              <div className="flex justify-between border-t border-line pt-2.5 text-sm font-semibold text-ink dark:border-[#2e3237] dark:text-[#f0f2ed]">
+                <span>{t.track_totalLabel}</span>
+                <span className="taka text-royal dark:text-[#0c96fe]">
+                  {formatTaka(trackedOrder.totalAmount)}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Delivery + activity */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className={`${cardCls} text-xs`}>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-royal dark:text-[#0c96fe]">
+                {t.track_deliveryHeading}
+              </h3>
+              <dl className="mt-4 space-y-3">
+                <div>
+                  <dt className="text-muted dark:text-[#9aa0a6]">{t.track_customerNameLabel}</dt>
+                  <dd className="mt-0.5 font-medium text-ink dark:text-[#f0f2ed]">
+                    {trackedOrder.customerName}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted dark:text-[#9aa0a6]">{t.track_mobileLabel}</dt>
+                  <dd className="mt-0.5 font-mono text-ink dark:text-[#f0f2ed]">
+                    {trackedOrder.maskedPhone}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted dark:text-[#9aa0a6]">{t.track_districtLabel}</dt>
+                  <dd className="mt-0.5 text-ink dark:text-[#f0f2ed]">{localizedDistrict}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted dark:text-[#9aa0a6]">{t.track_addressLabel}</dt>
+                  <dd className="mt-0.5 leading-relaxed text-ink-soft dark:text-[#c9cdc4]">
+                    {trackedOrder.deliveryAddress}
+                  </dd>
+                </div>
+                {trackedOrder.orderNotes && (
+                  <div>
+                    <dt className="text-muted dark:text-[#9aa0a6]">{t.track_orderNotesLabel}</dt>
+                    <dd className="mt-0.5 text-ink-soft dark:text-[#c9cdc4]">
+                      {trackedOrder.orderNotes}
+                    </dd>
+                  </div>
+                )}
+              </dl>
             </section>
 
-            <div className="space-y-6 lg:col-span-2">
-              <section className={`${cardCls} text-xs`}>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-royal dark:text-[#0c96fe]">
-                  {t.track_deliveryHeading}
-                </h3>
-                <dl className="mt-4 space-y-3">
-                  <div>
-                    <dt className="text-muted dark:text-[#9aa0a6]">{t.track_customerNameLabel}</dt>
-                    <dd className="mt-0.5 font-medium text-ink dark:text-[#f0f2ed]">
-                      {trackedOrder.customerName}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted dark:text-[#9aa0a6]">{t.track_mobileLabel}</dt>
-                    <dd className="mt-0.5 font-mono text-ink dark:text-[#f0f2ed]">
-                      {trackedOrder.maskedPhone}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted dark:text-[#9aa0a6]">{t.track_districtLabel}</dt>
-                    <dd className="mt-0.5 text-ink dark:text-[#f0f2ed]">{localizedDistrict}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted dark:text-[#9aa0a6]">{t.track_addressLabel}</dt>
-                    <dd className="mt-0.5 leading-relaxed text-ink-soft dark:text-[#c9cdc4]">
-                      {trackedOrder.deliveryAddress}
-                    </dd>
-                  </div>
-                  {trackedOrder.orderNotes && (
-                    <div>
-                      <dt className="text-muted dark:text-[#9aa0a6]">{t.track_orderNotesLabel}</dt>
-                      <dd className="mt-0.5 text-ink-soft dark:text-[#c9cdc4]">
-                        {trackedOrder.orderNotes}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
-              </section>
-
-              <section className={`${cardCls} text-xs`}>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-royal dark:text-[#0c96fe]">
-                  {t.track_activityHeading}
-                </h3>
-                <div className="mt-4 space-y-3">
-                  {trackedOrder.timeline.map((ev) => {
-                    const actionTitle =
-                      t[`track_event_${ev.action}`] || ev.action.replace(/_/g, ' ');
-                    const prevLabel = ev.previousStatus ? statusLabel(ev.previousStatus) : null;
-                    const newLabel = ev.newStatus ? statusLabel(ev.newStatus) : null;
-                    return (
-                      <div key={ev.id} className="border-l border-line pb-1 pl-3 last:pb-0 dark:border-[#2e3237]">
+            <section className={`${cardCls} text-xs`}>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-royal dark:text-[#0c96fe]">
+                {t.track_activityHeading}
+              </h3>
+              <div className="mt-4 space-y-4">
+                {trackedOrder.timeline.map((ev) => {
+                  const actionTitle =
+                    t[`track_event_${ev.action}`] || ev.action.replace(/_/g, ' ');
+                  const prevLabel = ev.previousStatus ? statusLabel(ev.previousStatus) : null;
+                  const newLabel = ev.newStatus ? statusLabel(ev.newStatus) : null;
+                  return (
+                    <div key={ev.id} className="flex gap-3">
+                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-royal/60 dark:bg-[#0c96fe]/60" />
+                      <div className="min-w-0">
                         <p className="font-medium text-ink dark:text-[#f0f2ed]">{actionTitle}</p>
                         {prevLabel && newLabel ? (
                           <p className="mt-0.5 text-[11px] font-medium text-royal dark:text-[#0c96fe]">
@@ -771,15 +805,14 @@ export function TrackOrderPage({
                           <p className="mt-0.5 text-[11px] text-ink-soft dark:text-[#c9cdc4]">{ev.note}</p>
                         )}
                         <p className="mt-1 font-mono text-[10px] text-muted dark:text-[#9aa0a6]">
-                          {ev.actorType === 'CUSTOMER' ? t.track_actorCustomer : t.track_actorStaff} ·{' '}
                           {formatTrackDate(ev.createdAt, lang)}
                         </p>
                       </div>
-                    );
-                  })}
-                </div>
-              </section>
-            </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           </div>
         </div>
       )}
