@@ -17,6 +17,11 @@ export interface CartItem {
       (checkoutApi.ts) — so a cart kept from a dev-ON visit can never
       order a demo once the mode flips OFF. */
   demo?: boolean;
+  /** True when the line's product is a free-delivery product, set at add
+      time from p.freeDelivery (Jaber, 2026-12-02): an order of only
+      free-delivery lines ships free even below the threshold. Old saved
+      carts lack it — they are treated as not free (fail safe). */
+  freeDelivery?: boolean;
 }
 
 // Per-line quantity cap (P3-7): the static catalogue carries no live
