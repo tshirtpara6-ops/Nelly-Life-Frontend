@@ -21,7 +21,8 @@
 //
 // HONEST GAP (server-side, not fixable from the shop): the admin's
 // createOrder applies the free-delivery threshold from Settings — free
-// when freeDeliveryMin > 0 AND subtotal >= min (0 = off, db.ts:2813).
+// when the switch is ON and freeDeliveryMin > 0 AND subtotal >= min
+// (switch OFF or 0 = off, db.ts:2813).
 // The shop mirrors that rule in deliveryFeeFor, and the confirmation
 // below always displays the SERVER's authoritative numbers (subtotal /
 // deliveryCharge / totalAmount from the POST response), so the customer
@@ -54,11 +55,9 @@ export interface MissingItem {
   // 'not-in-admin' | 'unreachable' | 'color-not-in-admin' |
   // 'size-not-in-admin' | 'out-of-stock' | 'insufficient-stock' |
   // 'demo' — a demo product blocked because Developer Mode is OFF.
-  // NOTE (Batch C): App.tsx renders every reason with the same generic
-  // copy today — map 'out-of-stock' / 'insufficient-stock' to their own
-  // Bengali text there ("স্টকে নেই — সরিয়ে নিন বা অন্য সাইজ বেছে নিন").
-  // CheckoutView renders 'demo' in its "gone" group (the existing
-  // productNotInAdmin block) — no new string is invented for it.
+  // NOTE (2026-12-03): CheckoutView renders 'demo' in its OWN block
+  // (demoModeOffTitle/demoModeOff) — the product is ready, the mode
+  // is off, so it must never read as "product not ready".
   reason: string;
 }
 
