@@ -3,9 +3,10 @@
 // pulling the whole app bundle in. Markup and logic unchanged.
 import type { CSSProperties } from 'react';
 import { Check, ShoppingBag, Truck } from 'lucide-react';
-import { colorHex, formatTaka, type Product, type ProductColor } from '../data/products';
+import { colorHex, formatTaka, isDemoFiller, type Product, type ProductColor } from '../data/products';
 import type { Lang } from '../i18n';
 import type { SiteSettings } from '../siteSettings';
+import { freeDeliveryActive } from '../siteSettings';
 import { sizedImage } from './cloudinary';
 import { isFullySoldOut } from './availability';
 
@@ -53,9 +54,19 @@ export function ProductCard({
   // language as the product page's sold-out sizes — it can never add
   // a dead size.
   const soldOut = isFullySoldOut(product);
-  // "Free Delivery" tag — only when this product alone reaches the
-  // free-delivery threshold (subtotal-based; 4 of the 5 do today).
-  const freeDeliveryTag = product.price >= site.freeDeliveryMin;
+  // Demo filler (2026-12-03): no admin record, never orderable — the
+  // quick-add shows "শীঘ্রই আসছে" instead of any buy path, in both
+  // layouts, so a filler can never reach checkout and surprise the
+  // customer with "প্রস্তুত নয়". The 5 built-in demos are NOT
+  // fillers and keep their quick-add.
+  const filler = isDemoFiller(product);
+  // "Free Delivery" tag — only when the switch is ON and this product
+  // alone reaches the free-delivery threshold (subtotal-based; 4 of the
+  // 5 do today) OR the product itself is flagged free-delivery in admin
+  // (Jaber, 2026-12-02). Either way the product ships free on its own.
+  const freeDeliveryTag =
+    freeDeliveryActive(site) &&
+    (product.freeDelivery === true || product.price >= site.freeDeliveryMin);
 
   if (layout === 'shop') {
     // FabriLife category-page card: discount badge top-left (only with a
@@ -108,7 +119,15 @@ export function ProductCard({
                 </>
               )}
             </p>
-            {soldOut ? (
+            {filler ? (
+              <button
+                disabled
+                aria-label={t.comingSoon}
+                className="inline-flex h-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full border border-line bg-stone px-3 text-xs font-bold text-muted/60 opacity-60 dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#9aa0a6]/60"
+              >
+                {t.comingSoon}
+              </button>
+            ) : soldOut ? (
               <button
                 disabled
                 aria-label={t.soldOutShort}
@@ -175,16 +194,16 @@ export function ProductCard({
         <div className="mt-4 flex gap-2">
           <button
             onClick={() => onAdd(product)}
-            disabled={soldOut}
-            aria-label={soldOut ? t.soldOutShort : t.addToCart}
+            disabled={soldOut || filler}
+            aria-label={filler ? t.comingSoon : soldOut ? t.soldOutShort : t.addToCart}
             className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-3 text-sm font-semibold ${
-              soldOut
+              soldOut || filler
                 ? 'cursor-not-allowed border border-line bg-stone text-muted/60 opacity-60 dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#9aa0a6]/60'
                 : 'bg-accent text-white hover:bg-accent-deep'
             }`}
           >
             {added ? <Check size={16} /> : <ShoppingBag size={16} />}
-            {added ? (lang === 'bn' ? 'যোগ হয়েছে' : 'Added') : soldOut ? t.soldOutShort : t.addToCart}
+            {added ? (lang === 'bn' ? 'যোগ হয়েছে' : 'Added') : filler ? t.comingSoon : soldOut ? t.soldOutShort : t.addToCart}
           </button>
           <a
             href={`#/product/${product.slug}`}
