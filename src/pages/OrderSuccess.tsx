@@ -73,7 +73,7 @@ export default function OrderSuccess({
       </div>
 
       {/* Order code — large, copyable: the one thing the customer needs */}
-      <div className="mt-8 rounded-2xl border border-line bg-white p-5 text-center shadow-sm dark:border-[#2e3237] dark:bg-[#1d1f24] sm:p-6">
+      <div className="mt-8 rounded-2xl border border-line bg-white p-5 text-center shadow dark:border-[#2e3237] dark:bg-[#1d1f24] sm:p-6">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted dark:text-[#9aa0a6]">
           {t.orderCodeLabel}
         </p>
@@ -96,16 +96,16 @@ export default function OrderSuccess({
         <p className="text-center text-xs font-semibold uppercase tracking-wider text-muted dark:text-[#9aa0a6]">
           {t.successNextTitle}
         </p>
-        <ol className="mt-5 grid grid-cols-3 gap-2">
+        <ol className="mt-5 grid grid-cols-3 gap-3 sm:gap-4">
           {nextSteps.map((s, i) => (
             <li key={s.label} className="relative flex flex-col items-center text-center">
               {i < nextSteps.length - 1 && (
                 <span
                   aria-hidden
-                  className="absolute left-[calc(50%+22px)] top-5 hidden h-px w-[calc(100%-44px)] bg-line dark:bg-[#2e3237] sm:block"
+                  className="absolute left-[calc(50%+22px)] top-[22px] hidden h-px w-[calc(100%-44px)] bg-line dark:bg-[#2e3237] sm:block"
                 />
               )}
-              <span className="relative grid h-10 w-10 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
+              <span className="relative grid h-11 w-11 place-items-center rounded-full bg-royal-soft text-royal dark:bg-[#0c63e5]/20 dark:text-[#0c96fe]">
                 <s.icon className="h-5 w-5" />
               </span>
               <span className="mt-2 text-[11px] font-semibold leading-snug text-ink-soft dark:text-[#c9cdc4] sm:text-xs">
@@ -128,7 +128,7 @@ export default function OrderSuccess({
                 <img
                   src={sizedImage(i.image, 600)}
                   alt={lang === 'bn' ? i.nameBn : i.name}
-                  className="h-14 w-14 shrink-0 rounded-lg bg-stone object-contain dark:bg-[#26292e]"
+                  className="h-14 w-14 shrink-0 rounded-lg border border-line bg-stone object-contain dark:border-[#2e3237] dark:bg-[#26292e]"
                   loading="lazy"
                   decoding="async"
                 />
@@ -156,7 +156,7 @@ export default function OrderSuccess({
             <dt className="text-muted dark:text-[#9aa0a6]">{t.deliveryFee}</dt>
             <dd className="taka font-bold">{formatTaka(placed.deliveryCharge)}</dd>
           </div>
-          <div className="flex justify-between gap-4 border-t border-line pt-2 text-base dark:border-[#2e3237]">
+          <div className="flex justify-between gap-4 border-t border-line pt-3 text-base dark:border-[#2e3237]">
             <dt className="font-bold">{t.orderTotalLabel}</dt>
             <dd className="taka font-bold text-accent-deep">{formatTaka(placed.totalAmount)}</dd>
           </div>
@@ -199,13 +199,13 @@ export default function OrderSuccess({
       <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-center">
         <button
           onClick={() => go(`track-order?code=${encodeURIComponent(placed.orderCode)}`)}
-          className="inline-flex min-h-12 items-center justify-center rounded-full bg-royal px-8 font-semibold text-white"
+          className="inline-flex min-h-12 items-center justify-center rounded-full bg-royal px-8 font-semibold text-white transition-colors hover:bg-[#0a54c4]"
         >
           {t.footerTrackOrder}
         </button>
         <button
           onClick={() => go('shop')}
-          className="inline-flex min-h-12 items-center justify-center rounded-full border border-line bg-white px-8 font-semibold text-pine dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed]"
+          className="inline-flex min-h-12 items-center justify-center rounded-full border border-line bg-white px-8 font-semibold text-pine transition-colors hover:border-royal hover:text-royal dark:border-[#2e3237] dark:bg-[#1d1f24] dark:text-[#f0f2ed] dark:hover:border-[#0c96fe] dark:hover:text-[#0c96fe]"
         >
           {t.backToShopBtn}
         </button>
