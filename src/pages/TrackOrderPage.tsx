@@ -61,12 +61,14 @@ const cardCls =
   'rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6 dark:border-[#2e3237] dark:bg-[#1d1f24]';
 
 /** Bangladeshi mobile: 01[3-9] + 8 digits, with or without the 880
-    country code (8801[3-9]…). The old check ("≥ 8 digits") accepted
-    anything, including short/foreign numbers the server would 404. */
+    country code (8801[3-9]…). NOTE (2026-12-03, +880 bug): a real +880
+    number DROPS the leading 0 — +88016… (13 digits), never 88001…
+    (14 digits). The old code stripped 3 digits off 880… numbers,
+    leaving '1612345678' (no leading 0), so every +880/880 number
+    failed here. Same pattern as CheckoutView: accept 01… or 8801… */
 function isValidBdPhone(raw: string): boolean {
   const digits = raw.replace(/\D/g, '');
-  const local = digits.startsWith('880') ? digits.slice(3) : digits;
-  return /^01[3-9]\d{8}$/.test(local);
+  return /^(?:01[3-9]\d{8}|8801[3-9]\d{8})$/.test(digits);
 }
 
 function statusBadgeClass(status: OrderStatus): string {
