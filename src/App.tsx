@@ -28,6 +28,8 @@ import {
   categoryBnFor,
   formatTaka,
   PRODUCTS,
+  isDemoFiller,
+  isDemoFillerSlug,
   visibleProducts,
   type Audience,
   type Product,
@@ -36,7 +38,9 @@ import {
 import { DEMO_HERO_BANNER } from './data/demoProducts';
 import {
   deliveryFeeFor,
+  freeDeliveryActive,
   gatewayUrl,
+  orderShipsFree,
   RENDER_ORIGIN,
   useSiteSettings,
   type SiteSettings,
@@ -112,7 +116,12 @@ export default function App() {
           typeof i.slug === 'string' &&
           typeof i.price === 'number' &&
           typeof i.qty === 'number' &&
-          i.qty > 0,
+          i.qty > 0 &&
+          // Demo-filler guard (2026-12-03): a filler has no admin
+          // record, so it can never be ordered — drop any stale filler
+          // line saved before the fix, so it can never reach checkout
+          // and show "পণ্যটি এখনো প্রস্তুত নয়".
+          !isDemoFillerSlug(i.slug),
       );
     } catch {
       return [];
@@ -184,9 +193,12 @@ export default function App() {
   const cartCount = cart.reduce((s, i) => s + i.qty, 0);
   const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   // Delivery fee comes from live admin Settings (fallback Dhaka ৳80 /
-  // outside ৳130); free when the subtotal reaches the threshold.
-  const deliveryFee = deliveryFeeFor(site, subtotal, delivery);
-  const freeDelivery = subtotal > 0 && subtotal >= site.freeDeliveryMin;
+  // outside ৳130); free when the subtotal reaches the threshold and the
+  // free-delivery switch is ON (Jaber, 2026-12-02) — or when every item
+  // in the cart is a free-delivery product (per-product rule).
+  const allItemsFree = cart.length > 0 && cart.every((i) => i.freeDelivery === true);
+  const deliveryFee = deliveryFeeFor(site, subtotal, delivery, allItemsFree);
+  const freeDelivery = orderShipsFree(site, subtotal, allItemsFree);
   const total = subtotal + deliveryFee;
 
   // DEMO BUTTON RULE (Jaber, 2026-11-30, mode-exclusive): demo products
@@ -204,6 +216,13 @@ export default function App() {
   };
 
   function addToCart(p: Product, color: ProductColor, size: string, qty = 1) {
+    // Demo-filler guard (2026-12-03): a filler has no admin record and
+    // can never be ordered — it must never enter the cart, in ANY mode
+    // (the card / product page already show "শীঘ্রই আসছে" instead of
+    // a buy button; this is the second line, so no code path can add
+    // what the shopper could not pick). The 5 built-in demos are NOT
+    // fillers and are unaffected by this guard.
+    if (isDemoFiller(p)) return;
     if (p.demo && !site.developerMode) {
       flagDemoNote(p);
       return;
@@ -238,6 +257,10 @@ export default function App() {
           // Demo flag rides with the line so checkout can refuse it if
           // Developer Mode flips OFF before the order is placed.
           demo: p.demo === true,
+          // Per-product free delivery rides with the line too (Jaber,
+          // 2026-12-02): an order of only free-delivery lines ships free
+          // even below the threshold.
+          freeDelivery: p.freeDelivery === true,
         },
       ];
     });
@@ -247,6 +270,10 @@ export default function App() {
   }
 
   function buyNow(p: Product, color: ProductColor, size: string, qty = 1) {
+    // Demo-filler guard (2026-12-03): same as addToCart — a filler
+    // must not even reach checkout, so Buy Now does nothing for it
+    // (and must not navigate to checkout with an unchanged cart).
+    if (isDemoFiller(p)) return;
     if (p.demo && !site.developerMode) {
       flagDemoNote(p);
       return;
@@ -377,6 +404,7 @@ export default function App() {
               lang={lang}
               cart={cart}
               site={site}
+              settingsLoaded={settingsLoaded}
               delivery={delivery}
               setDelivery={setDelivery}
               subtotal={subtotal}
@@ -1274,7 +1302,7 @@ function Shop({
       if (cat !== 'all' && p.category !== cat) return false;
       if (!matchesAudience(p, aud)) return false;
       if (offer === 'new' && !p.isNew) return false;
-      if (offer === 'freedelivery' && p.price < site.freeDeliveryMin) return false;
+      if (offer === 'freedelivery' && (!freeDeliveryActive(site) || p.price < site.freeDeliveryMin)) return false;
       // Search (P3-17): name / category / fabric / detail, in both
       // languages — a Bengali query matches the Bengali fields.
       if (
@@ -1293,7 +1321,7 @@ function Shop({
         return false;
       return true;
     });
-  }, [all, cat, aud, query, offer, group, site.freeDeliveryMin]);
+  }, [all, cat, aud, query, offer, group, site.freeDeliveryMin, site.freeDeliveryEnabled]);
 
   const hasFilter = cat !== 'all' || aud !== '' || offer !== 'all' || query.trim() !== '' || group !== '';
   const clearAll = () => {
@@ -1337,14 +1365,16 @@ function Shop({
                 {t.newArrivals}
               </button>
             </li>
-            <li>
-              <button
-                onClick={() => setOffer('freedelivery')}
-                className={`w-full rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${offer === 'freedelivery' ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
-              >
-                {t.freeDeliveryOffer} · {formatTaka(site.freeDeliveryMin)}+
-              </button>
-            </li>
+            {freeDeliveryActive(site) && (
+              <li>
+                <button
+                  onClick={() => setOffer('freedelivery')}
+                  className={`w-full rounded-lg px-2 py-1.5 text-left hover:bg-stone-dark dark:hover:bg-[#26292e] ${offer === 'freedelivery' ? 'font-bold text-royal dark:text-[#0c96fe]' : ''}`}
+                >
+                  {t.freeDeliveryOffer} · {formatTaka(site.freeDeliveryMin)}+
+                </button>
+              </li>
+            )}
             <li>
               <button
                 onClick={() => setOffer('all')}
@@ -1725,12 +1755,16 @@ function Footer({ t, lang, site }: { t: Record<string, string>; lang: Lang; site
                   used to break mid-phrase and leave "ডেলিভারি" alone on
                   the second line — now it breaks only at the "·". */}
               <span className="whitespace-nowrap">{t.trustDelivery}</span>
-              {' · '}
-              <span className="whitespace-nowrap">
-                {lang === 'bn'
-                  ? `${formatTaka(site.freeDeliveryMin)}-র উপরে ফ্রি ডেলিভারি`
-                  : `Free delivery over ${formatTaka(site.freeDeliveryMin)}`}
-              </span>
+              {freeDeliveryActive(site) && (
+                <>
+                  {' · '}
+                  <span className="whitespace-nowrap">
+                    {lang === 'bn'
+                      ? `${formatTaka(site.freeDeliveryMin)}-র উপরে ফ্রি ডেলিভারি`
+                      : `Free delivery over ${formatTaka(site.freeDeliveryMin)}`}
+                  </span>
+                </>
+              )}
             </p>
           </div>
 
