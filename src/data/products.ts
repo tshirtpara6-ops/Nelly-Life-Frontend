@@ -48,6 +48,11 @@ export interface Product {
       hero uses the first featured real product, falling back to the
       section's first real product when none is flagged. */
   featured?: boolean;
+  /** Per-product free delivery (Jaber, 2026-12-02): this product alone
+      ships free when the master switch is ON — even below the threshold.
+      Set per product in admin (form toggle or bulk); the admin API sends
+      it, liveProducts.ts carries it here. Absent = not free. */
+  freeDelivery?: boolean;
   /** Demo product (Jaber, 2026-11-30): ALL currently existing content
       is demo — the 5 built-in products AND the demo fillers
       (src/data/demoProducts.ts). A product Jaber adds via admin is
@@ -318,7 +323,8 @@ export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null):
       sync.compareAt === p.compareAt &&
       sync.featured === !!p.featured &&
       sync.isNew === !!p.isNew &&
-      demo === !!p.demo
+      demo === !!p.demo &&
+      (sync.freeDelivery === true) === !!p.freeDelivery
     ) {
       return p;
     }
@@ -329,6 +335,7 @@ export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null):
       featured: sync.featured,
       isNew: sync.isNew,
       demo,
+      ...(sync.freeDelivery === true ? { freeDelivery: true } : {}),
     };
   });
   const known = new Set(merged.map((p) => p.slug.toLowerCase()));
@@ -342,6 +349,25 @@ export function mergeLiveProducts(base: Product[], live?: LiveCatalogue | null):
     merge is really what is needed. */
 export function realProducts(live?: LiveCatalogue | null): Product[] {
   return mergeLiveProducts(PRODUCTS, live);
+}
+
+/** Demo filler (2026-12-03, checkout bug fix): the 18 DEMO_PRODUCTS
+    fill the home page and shop grid so the site looks full, but they
+    have NO record in the admin — checkout can never resolve them, so
+    ordering one used to die at checkout with "পণ্যটি এখনো প্রস্তুত
+    নয়" while the customer had already picked colours and sizes. A
+    filler must therefore never be orderable: it shows "শীঘ্রই আসছে"
+    with no add-to-cart / buy path (ProductCard, ProductDetail, and
+    the addToCart / buyNow guards in App.tsx), and any stale filler
+    line in a saved cart is dropped on load. The 5 built-in demos are
+    NOT fillers — the admin seeds them, so they keep ordering exactly
+    like real products while Developer Mode is ON. */
+const DEMO_FILLER_SLUGS: ReadonlySet<string> = new Set(DEMO_PRODUCTS.map((p) => p.slug));
+export function isDemoFiller(p: Product): boolean {
+  return p.demo === true && DEMO_FILLER_SLUGS.has(p.slug);
+}
+export function isDemoFillerSlug(slug: string): boolean {
+  return DEMO_FILLER_SLUGS.has(slug);
 }
 
 /** The products the storefront shows — MODE-EXCLUSIVE (Jaber,
