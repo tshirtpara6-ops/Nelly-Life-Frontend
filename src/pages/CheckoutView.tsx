@@ -184,8 +184,14 @@ export default function CheckoutView({
       return;
     }
     // Bangladeshi mobile: 01XXXXXXXXX, or 8801XXXXXXXXX (P3-5).
+    // NOTE (2026-12-03, +880 bug): the country code DROPS the leading
+    // 0 — a real +880 number is 88016… (13 digits), never 88001…
+    // (14 digits). The old pattern /^(?:880)?01…/ demanded 88001…,
+    // so every +880/880 number was rejected here with errPhone even
+    // though the server would have accepted it. Non-digits (+, space,
+    // -) are stripped first, so +88016… and 88016… both pass.
     const phoneDigits = phone.replace(/\D/g, '');
-    if (!/^(?:880)?01[3-9]\d{8}$/.test(phoneDigits)) {
+    if (!/^(?:01[3-9]\d{8}|8801[3-9]\d{8})$/.test(phoneDigits)) {
       failField('co-phone', 'phone', t.errPhone);
       return;
     }
@@ -211,7 +217,9 @@ export default function CheckoutView({
     // through to the server.
     if (payment !== 'COD') {
       const senderDigits = senderNumber.replace(/\D/g, '');
-      if (!/^(?:880)?01[3-9]\d{8}$/.test(senderDigits)) {
+      // Same +880 fix as the customer phone above: 8801[3-9]… (13
+      // digits), never 88001… — a +880 sender number drops the 0.
+      if (!/^(?:01[3-9]\d{8}|8801[3-9]\d{8})$/.test(senderDigits)) {
         failField(
           'co-sender',
           'sender',
