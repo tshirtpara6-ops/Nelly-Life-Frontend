@@ -41,6 +41,7 @@ export default function CheckoutView({
   lang,
   cart,
   site,
+  settingsLoaded,
   delivery,
   setDelivery,
   subtotal,
@@ -53,6 +54,10 @@ export default function CheckoutView({
   lang: Lang;
   cart: CartItem[];
   site: SiteSettings;
+  // True only once FRESH settings have landed (siteSettings.ts). While
+  // false, site.developerMode is still the OFF default — resolving the
+  // cart now would wrongly refuse every demo line as "not ready".
+  settingsLoaded: boolean;
   delivery: 'inside' | 'outside';
   setDelivery: (d: 'inside' | 'outside') => void;
   subtotal: number;
@@ -135,6 +140,10 @@ export default function CheckoutView({
       if (m.includes('complete delivery address')) return t.errAddress;
       if (m.includes('delivery district')) return t.errDistrict;
       if (m.includes('cart is empty')) return t.errEmptyCart;
+      // Demo order refused server-side: the preview token is gone
+      // (expired / revoked / dev mode toggled off) — the product is
+      // fine, the mode is off. Say that honestly, not "order failed".
+      if (m.includes('preview token')) return t.demoModeOff;
     }
     return t.errOrderFailed;
   };
@@ -175,6 +184,15 @@ export default function CheckoutView({
     setFieldErrors({});
     setMissing([]);
     if (busy !== 'idle') return;
+    // Settings still in flight (cold Render): site.developerMode is
+    // still the OFF default, so resolving now would wrongly refuse
+    // every demo line as "not ready" (2026-12-03). The button is
+    // disabled until settings land; this guard covers Enter-key
+    // submits. Say the server is waking — never a false product error.
+    if (!settingsLoaded) {
+      setError(t.serverWaking);
+      return;
+    }
     if (cart.length === 0) {
       setError(t.errEmptyCart);
       return;
@@ -243,7 +261,8 @@ export default function CheckoutView({
 
     // 1) Resolve admin product/variant IDs at runtime — never fake IDs.
     // Demo lines are refused inside resolveCartItems while Developer
-    // Mode is OFF (reason 'demo', rendered in the "gone" group below).
+    // Mode is OFF (reason 'demo', rendered in its own honest block
+    // below — never as "product not ready").
     setBusy('resolving');
     const { items, missing: miss, priceWarnings: warns } = await resolveCartItems(cart, site.developerMode);
     if (miss.length > 0) {
@@ -340,13 +359,15 @@ export default function CheckoutView({
 
   // Missing items, grouped by reason (P1-17 / H-P2-1): a network failure
   // is NOT "not in admin", and a gone colour/size is not a missing
-  // product — each group gets its own honest message. Anything that is
-  // neither unreachable nor an option problem falls in the "gone" group
-  // — including 'demo' (a demo line blocked while Developer Mode is OFF).
+  // product — each group gets its own honest message. A 'demo' line is
+  // NOT a missing product either (2026-12-03): the product is ready,
+  // Developer Mode is OFF (dead/expired token, or toggled off) — it
+  // gets its own block saying exactly that, never "প্রস্তুত নয়".
   const missingUnreachable = missing.filter((m) => m.reason === 'unreachable');
   const missingOption = missing.filter((m) => m.reason === 'color-not-in-admin' || m.reason === 'size-not-in-admin');
+  const missingDemo = missing.filter((m) => m.reason === 'demo');
   const missingGone = missing.filter(
-    (m) => m.reason !== 'unreachable' && m.reason !== 'color-not-in-admin' && m.reason !== 'size-not-in-admin',
+    (m) => m.reason !== 'unreachable' && m.reason !== 'color-not-in-admin' && m.reason !== 'size-not-in-admin' && m.reason !== 'demo',
   );
 
   // Total at the warned (admin) prices (P2-2): the shop total plus the
@@ -588,6 +609,17 @@ export default function CheckoutView({
               </p>
             </div>
           )}
+          {missingDemo.length > 0 && (
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
+              <p className="font-semibold text-red-800 dark:text-red-300">{t.demoModeOffTitle}</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-red-700 dark:text-red-200">
+                {missingDemo.map((m) => (
+                  <li key={m.slug}>{lang === 'bn' ? cart.find((c) => c.slug === m.slug)?.nameBn ?? m.name : m.name}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-sm text-red-700 dark:text-red-200">{t.demoModeOff}</p>
+            </div>
+          )}
           {missingGone.length > 0 && (
             <div className="rounded-2xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40" role="alert">
               <p className="font-semibold text-red-800 dark:text-red-300">{t.productNotInAdminTitle}</p>
@@ -630,12 +662,17 @@ export default function CheckoutView({
               {error}
             </p>
           )}
-          {busy === 'resolving' && (
+          {/* While settings are still in flight the button waits:
+              submitting now would judge demo lines with the OFF
+              default and flash a false "not ready" (2026-12-03). The
+              button enables the moment fresh settings land — on a cold
+              server that is when it wakes, usually well under a minute. */}
+          {(busy === 'resolving' || !settingsLoaded) && (
             <p className="text-sm text-muted dark:text-[#9aa0a6]">{t.resolvingProducts} {t.serverWaking}</p>
           )}
           <button
             type="submit"
-            disabled={busy !== 'idle'}
+            disabled={busy !== 'idle' || !settingsLoaded}
             className="flex min-h-14 w-full items-center justify-center gap-2 rounded-full bg-accent px-6 py-4 text-base font-bold text-white shadow-lg shadow-accent/25 transition hover:bg-accent-deep disabled:opacity-60"
           >
             <Lock size={18} />
