@@ -138,6 +138,10 @@ const FETCH_TIMEOUT_MS = 2500;
 // timeout — the page keeps showing cached values meanwhile.
 const FETCH_RETRY_DELAY_MS = 3500;
 const FETCH_RETRY_TIMEOUT_MS = 8000;
+// Settle retry (2026-12-03, cold-Render checkout bug): while fresh
+// settings have never landed, keep trying every 15s — Render free
+// needs 30–60s to wake from sleep, far longer than one 8s retry.
+const SETTLE_RETRY_MS = 15000;
 // Re-validation (P2-4): while a preview token is stored, re-check every
 // few minutes — if Developer Mode was toggled OFF (token revoked), an
 // open tab drops the demos promptly instead of only on reload.
@@ -406,9 +410,14 @@ export async function fetchSettings(timeoutMs: number = FETCH_TIMEOUT_MS): Promi
  * Also fires the wake-up taps (Vercel + Render) on page load.
  * Developer Mode starts OFF (fail closed) and turns on ONLY when a fresh
  * token-validated fetch says so — see fetchSettings / Rule 10.
- * `loaded` turns true once a fetch has settled (fresh settings, or the
- * retry after a failed first attempt) — callers use it to avoid judging
- * a product "not found" while settings are still in flight (P2-5).
+ * `loaded` turns true only once FRESH settings have landed — a
+ * failed fetch never sets it. Callers use it to avoid judging a
+ * product "not found" while settings are still in flight (P2-5), and
+ * to avoid treating the OFF default as "live mode" (2026-12-03:
+ * the old code set loaded=true after a failed retry, and App's cart
+ * guard then wiped every demo line from the cart while Render was
+ * still waking — demo checkout died with "পণ্যটি এখনো প্রস্তুত নয়"
+ * before the customer ever tapped).
  * Settings are re-validated when the tab becomes visible / focused and
  * every few minutes while a preview token is stored (P2-4), so toggling
  * Developer Mode OFF drops the demos (and blocks demo ordering) in an
@@ -432,31 +441,47 @@ export function useSiteSettings(): { settings: SiteSettings; loaded: boolean } {
         if (live && fresh) setSettings(fresh);
         return !!fresh;
       });
+    // Keep trying until fresh settings land (2026-12-03, cold-Render
+    // checkout bug): Render free takes 30–60s to wake, far longer than
+    // the first 2.5s attempt plus one 8s retry. `loaded` stays FALSE
+    // until a fresh fetch actually succeeds — never set it on a
+    // failed attempt. One gentle attempt every 15s until the server
+    // answers; the 3-minute poll + focus/visibility checks take over
+    // once fresh settings have landed.
+    const scheduleSettleRetry = (delayMs: number) => {
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        run(FETCH_RETRY_TIMEOUT_MS).then((ok) => {
+          if (!live) return;
+          if (ok) setLoaded(true);
+          else scheduleSettleRetry(SETTLE_RETRY_MS);
+        });
+      }, delayMs);
+    };
     const runWithRetry = () =>
       run(FETCH_TIMEOUT_MS).then((ok) => {
+        if (!live) return;
         if (ok) {
-          if (live) setLoaded(true);
+          setLoaded(true);
           return;
         }
-        // First attempt hit the cold-start wall — try once more a few
-        // seconds later, with a longer timeout (P2-1). Still
-        // fire-and-forget: the page keeps showing cached values.
-        retryTimer = setTimeout(() => {
-          run(FETCH_RETRY_TIMEOUT_MS).then(() => {
-            if (live) setLoaded(true);
-          });
-        }, FETCH_RETRY_DELAY_MS);
+        // First attempt hit the cold-start wall — try again a few
+        // seconds later, with a longer timeout (P2-1), then keep
+        // trying until the server answers. Still fire-and-forget:
+        // the page keeps showing cached values meanwhile.
+        scheduleSettleRetry(FETCH_RETRY_DELAY_MS);
       });
     runWithRetry();
     const revalidate = () => {
       if (!live) return;
       run(FETCH_TIMEOUT_MS).then((ok) => {
         if (!ok && live) {
-          retryTimer = setTimeout(() => {
-            run(FETCH_RETRY_TIMEOUT_MS).then(() => {
-              if (live) setLoaded(true);
-            });
-          }, FETCH_RETRY_DELAY_MS);
+          // Same settle loop: a sleeping server gets retried until it
+          // answers, instead of waiting for the next 3-minute poll.
+          // A failed re-validation keeps the last good values and
+          // never turns the mode on — `loaded` is already true by
+          // then, so nothing here can wipe a demo cart.
+          scheduleSettleRetry(FETCH_RETRY_DELAY_MS);
         }
       });
     };
