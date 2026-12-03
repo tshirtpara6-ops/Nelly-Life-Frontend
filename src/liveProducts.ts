@@ -82,6 +82,9 @@ export interface AdminPriceSync {
   featured: boolean;
   isNew: boolean;
   isDemo?: boolean;
+  /** Per-product free delivery (Jaber, 2026-12-02) — present only when
+      the admin flags this slug true. */
+  freeDelivery?: boolean;
 }
 
 export interface LiveCatalogue {
@@ -113,6 +116,8 @@ interface AdminListCard {
   featured?: unknown;
   isNew?: unknown;
   isDemo?: unknown;
+  /** Per-product free delivery flag from the admin (Jaber, 2026-12-02). */
+  freeDelivery?: unknown;
 }
 
 interface AdminDetailColor {
@@ -136,6 +141,8 @@ interface AdminDetail {
   featured?: unknown;
   isNew?: unknown;
   isDemo?: unknown;
+  /** Per-product free delivery flag from the admin (Jaber, 2026-12-02). */
+  freeDelivery?: unknown;
   colors?: AdminDetailColor[];
   galleryImages?: unknown;
 }
@@ -230,6 +237,9 @@ function priceSyncFrom(card: AdminListCard): AdminPriceSync | null {
     // isDemo only when the admin actually sends a boolean — absent
     // means "no opinion", and the built-in flag stands (products.ts).
     ...(typeof card.isDemo === 'boolean' ? { isDemo: card.isDemo } : {}),
+    // Per-product free delivery (Jaber, 2026-12-02): only an explicit
+    // true rides the sync — absent/false leaves the built-in flag off.
+    ...(card.freeDelivery === true ? { freeDelivery: true } : {}),
   };
 }
 
@@ -324,6 +334,9 @@ export function adminDetailToProduct(card: AdminListCard, detail: AdminDetail): 
     ...(audience ? { audience } : {}),
     ...(detail.featured === true || card.featured === true ? { featured: true } : {}),
     ...(detail.isNew === true || card.isNew === true ? { isNew: true } : {}),
+    // Per-product free delivery (Jaber, 2026-12-02): an explicit true
+    // from the admin detail or the list card flags the product.
+    ...(detail.freeDelivery === true || card.freeDelivery === true ? { freeDelivery: true } : {}),
     // Demo ONLY when the admin flags this product isDemo — a product
     // Jaber adds via admin is always real unless flagged demo here.
     ...(detail.isDemo === true ? { demo: true } : {}),
