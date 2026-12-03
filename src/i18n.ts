@@ -52,6 +52,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     deliveredTotal: 'ডেলিভারিসহ সর্বমোট',
     reviews: 'রিভিউ',
     soldOutShort: 'শেষ',
+    comingSoon: 'শীঘ্রই আসছে',
     outOfStockNote: 'এই মুহূর্তে স্টক শেষ',
     yourCart: 'আপনার কার্ট',
     emptyCart: 'কার্ট এখনো খালি। কালেকশন থেকে কিছু বেছে নিন।',
@@ -161,6 +162,11 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     errNetwork: 'ইন্টারনেট বা সার্ভারে সমস্যা হয়েছে। আবার চেষ্টা করুন।',
     productNotInAdmin: 'এই পণ্যটি এখনো অ্যাডমিনে যোগ হয়নি, তাই অর্ডার করা যাচ্ছে না। শীঘ্রই যোগ হবে — আপাতত কার্ট থেকে সরিয়ে নিন।',
     productNotInAdminTitle: 'পণ্যটি এখনো প্রস্তুত নয়',
+    // Demo line blocked because Developer Mode is OFF (2026-12-03):
+    // the product IS ready — the mode is off. Only ever shows in the
+    // admin's own browser, never to a real customer.
+    demoModeOffTitle: 'ডেভেলপার মোড বন্ধ আছে',
+    demoModeOff: 'এই পণ্যগুলো ডেমো — ডেভেলপার মোড বন্ধ থাকায় অর্ডার করা যাচ্ছে না। অ্যাডমিন থেকে আবার দোকানে ঢুকলে ঠিক হয়ে যাবে।',
     paymentNumberNotSet: 'এই পেমেন্ট নম্বরটি এখনো সেট করা হয়নি — অর্ডার করার আগে ফোনে নম্বরটি জেনে নিন।',
     orderSuccess: 'অর্ডারটি সম্পন্ন হয়েছে!',
     orderSuccessSub: 'আপনার অর্ডারটি আমরা পেয়েছি। শীঘ্রই ফোনে নিশ্চিত করা হবে।',
@@ -376,6 +382,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     deliveredTotal: 'Total with delivery',
     reviews: 'reviews',
     soldOutShort: 'Out',
+    comingSoon: 'Coming soon',
     outOfStockNote: 'Currently out of stock',
     yourCart: 'Your cart',
     emptyCart: 'Your cart is empty. Choose something from the collection.',
@@ -485,6 +492,9 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     errNetwork: 'There was a network or server problem. Please try again.',
     productNotInAdmin: 'This product has not been added to the admin yet, so it cannot be ordered. It will be added soon — please remove it from the cart for now.',
     productNotInAdminTitle: 'Product not ready yet',
+    // Demo line blocked because Developer Mode is OFF (2026-12-03).
+    demoModeOffTitle: 'Developer Mode is off',
+    demoModeOff: 'These products are demos — they cannot be ordered while Developer Mode is off. Please re-enter the shop from the admin.',
     paymentNumberNotSet: 'This payment number is not set yet — please call us to get the number before ordering.',
     orderSuccess: 'Your order is placed!',
     orderSuccessSub: 'We have received your order. We will call you soon to confirm.',
