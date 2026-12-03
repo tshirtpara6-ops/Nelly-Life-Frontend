@@ -47,9 +47,10 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { formatTaka, visibleProducts, type Product, type ProductColor } from '../data/products';
+import { formatTaka, isDemoFiller, visibleProducts, type Product, type ProductColor } from '../data/products';
 import type { Lang } from '../i18n';
 import type { SiteSettings } from '../siteSettings';
+import { freeDeliveryActive, orderShipsFree } from '../siteSettings';
 import type { LiveCatalogue } from '../liveProducts';
 import { go } from '../lib/routing';
 import { MAX_QTY_PER_LINE } from '../lib/cart';
@@ -157,7 +158,9 @@ export default function ProductDetail({
   // "n / total" counter above stays honest (it counts real photos).
   const thumbs = Array.from({ length: 4 }, (_, i) => gallery[i % gallery.length]);
   const gi = Math.max(0, gallery.indexOf(img));
-  const freeShip = product.price >= site.freeDeliveryMin;
+  const freeShip =
+    freeDeliveryActive(site) &&
+    (product.freeDelivery === true || product.price >= site.freeDeliveryMin);
   const total = product.price * qty;
   // Quantity cap: never more than the known stock of the selected
   // combination (when the admin sent a number), else the sane per-order max.
@@ -171,8 +174,9 @@ export default function ProductDetail({
     !product.sizes.some((s) => sizeAvailableFor(product, color.name, s));
   // Delivered total (Baymard #6 — 67% of sites hide it until checkout):
   // line total + the real delivery charge for each zone, from Settings.
-  // Free when the line total reaches the free-delivery threshold.
-  const deliveredFree = site.freeDeliveryMin > 0 && total >= site.freeDeliveryMin;
+  // Free when the line total reaches the free-delivery threshold, or
+  // when this product is flagged free-delivery (Jaber, 2026-12-02).
+  const deliveredFree = orderShipsFree(site, total, product.freeDelivery === true);
   const deliveredIn = total + (deliveredFree ? 0 : site.deliveryChargeInside);
   const deliveredOut = total + (deliveredFree ? 0 : site.deliveryChargeOutside);
 
@@ -526,31 +530,48 @@ export default function ProductDetail({
               answered. The secondary action stays a quiet royal
               outline; nothing else competes with Buy Now. */}
           <div ref={ctaRef} className="mt-6 flex flex-col gap-3">
-            <button
-              onClick={() => onBuyNow(product, color, size, qty)}
-              disabled={allOut}
-              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-accent px-6 text-base font-bold text-white shadow-md shadow-accent/25 transition-all hover:bg-accent-deep active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
-            >
-              {t.buyNow}
-            </button>
-            <button
-              onClick={() => {
-                onAdd(product, color, size, qty);
-                // Demo guard (visual echo of addToCart): a demo press
-                // does NOTHING — not even the "Added" flip. Real
-                // products show it exactly as before.
-                if (!product.demo) {
-                  setAdded(true);
-                  window.clearTimeout(addedTimer.current);
-                  addedTimer.current = window.setTimeout(() => setAdded(false), 1600);
-                }
-              }}
-              disabled={allOut}
-              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border-2 border-royal bg-white px-6 text-base font-bold text-royal transition-all hover:bg-royal-soft active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#0c96fe] dark:bg-transparent dark:text-[#0c96fe] dark:hover:bg-[#0c63e5]/20"
-            >
-              {added ? <Check size={18} /> : <ShoppingBag size={18} />}
-              {added ? (lang === 'bn' ? 'কার্টে যোগ হয়েছে' : 'Added to cart') : t.addToCart}
-            </button>
+            {isDemoFiller(product) ? (
+              // Demo filler (2026-12-03): it has no admin record, so it
+              // can never be ordered — show "শীঘ্রই আসছে" instead of
+              // any buy path, so the customer never reaches checkout
+              // only to be told the product is not ready. The 5
+              // built-in demos are NOT fillers and keep their buttons.
+              <button
+                disabled
+                aria-label={t.comingSoon}
+                className="inline-flex min-h-[52px] w-full cursor-not-allowed items-center justify-center gap-2 rounded-full border-2 border-line bg-stone px-6 text-base font-bold text-muted/60 opacity-60 dark:border-[#2e3237] dark:bg-[#26292e] dark:text-[#9aa0a6]/60"
+              >
+                {t.comingSoon}
+              </button>
+            ) : (
+              <>
+                <button
+                  onClick={() => onBuyNow(product, color, size, qty)}
+                  disabled={allOut}
+                  className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-accent px-6 text-base font-bold text-white shadow-md shadow-accent/25 transition-all hover:bg-accent-deep active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+                >
+                  {t.buyNow}
+                </button>
+                <button
+                  onClick={() => {
+                    onAdd(product, color, size, qty);
+                    // Demo guard (visual echo of addToCart): a demo press
+                    // does NOTHING — not even the "Added" flip. Real
+                    // products show it exactly as before.
+                    if (!product.demo) {
+                      setAdded(true);
+                      window.clearTimeout(addedTimer.current);
+                      addedTimer.current = window.setTimeout(() => setAdded(false), 1600);
+                    }
+                  }}
+                  disabled={allOut}
+                  className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border-2 border-royal bg-white px-6 text-base font-bold text-royal transition-all hover:bg-royal-soft active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#0c96fe] dark:bg-transparent dark:text-[#0c96fe] dark:hover:bg-[#0c63e5]/20"
+                >
+                  {added ? <Check size={18} /> : <ShoppingBag size={18} />}
+                  {added ? (lang === 'bn' ? 'কার্টে যোগ হয়েছে' : 'Added to cart') : t.addToCart}
+                </button>
+              </>
+            )}
           </div>
           {demoNote === product.slug && (
             <p className="mt-3 text-sm font-semibold text-[#b45309] dark:text-[#fbbf24]">
@@ -575,7 +596,11 @@ export default function ProductDetail({
                   {lang === 'bn'
                     ? `ঢাকার ভেতরে ${formatTaka(site.deliveryChargeInside)}, বাইরে ${formatTaka(site.deliveryChargeOutside)}`
                     : `${formatTaka(site.deliveryChargeInside)} inside Dhaka, ${formatTaka(site.deliveryChargeOutside)} outside`}
-                  {site.freeDeliveryMin > 0 ? ` · ${formatTaka(site.freeDeliveryMin)}+ ${t.freeDeliveryTag}` : ''}
+                  {freeDeliveryActive(site)
+                    ? product.freeDelivery === true
+                      ? ` · ${t.freeDeliveryTag}`
+                      : ` · ${formatTaka(site.freeDeliveryMin)}+ ${t.freeDeliveryTag}`
+                    : ''}
                 </p>
               </div>
             </div>
