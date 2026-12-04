@@ -320,7 +320,7 @@ export default function App() {
   }, [route, product, site]);
 
   return (
-    <div lang={lang} className="min-h-screen bg-stone text-ink dark:bg-[#161a1d] dark:text-[#f0f2ed]">
+    <div lang={lang} className="min-h-screen bg-stone text-ink dark:bg-[#121b28] dark:text-[#f0f2ed]">
       {announcement && (
         <p className="truncate bg-[#161a1d] px-4 py-2 text-center text-xs font-semibold tracking-wide text-white dark:bg-black dark:text-[#f0f2ed]">
           {announcement}
@@ -794,7 +794,7 @@ function Header({
                               alt={lang === 'bn' ? p.nameBn : p.name}
                               loading="lazy"
                               decoding="async"
-                              className="aspect-square w-full bg-[#f4f5f2] object-contain transition-transform duration-300 group-hover/na:scale-[1.04] dark:bg-[#26292e]"
+                              className="aspect-square w-full bg-stone object-contain transition-transform duration-300 group-hover/na:scale-[1.04] dark:bg-[#26292e]"
                             />
                           </div>
                           <p className="mt-1.5 truncate text-xs font-medium text-[#3d444a] transition-colors group-hover/na:text-[#056dc4] dark:text-[#c9cdc4] dark:group-hover/na:text-[#0c96fe]">
@@ -1947,7 +1947,7 @@ function CartDrawer({
   return (
     <div className="fixed inset-0 z-50">
       <button aria-label="Close cart" onClick={onClose} className="absolute inset-0 bg-black/50" />
-      <aside className="absolute right-0 top-0 flex h-full w-full max-w-md flex-col bg-stone shadow-xl dark:bg-[#161a1d]">
+      <aside className="absolute right-0 top-0 flex h-full w-full max-w-md flex-col bg-stone shadow-xl dark:bg-[#121b28]">
         <div className="flex items-center justify-between border-b border-line px-5 py-4 dark:border-[#2e3237]">
           <h2 className="font-display text-2xl font-semibold text-pine dark:text-[#f0f2ed]">{t.yourCart}</h2>
           <button onClick={onClose} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-stone-dark dark:hover:bg-[#26292e]" aria-label="Close">
