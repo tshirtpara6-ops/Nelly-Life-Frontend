@@ -4,9 +4,17 @@
    toggle adds/removes the `dark` class on <html>. Light is the default
    face — dark only when the visitor chose it (stored in localStorage,
    applied before first paint by the inline script in index.html).
-   DARK MODE palette (gateway tokens): page #161a1d, surfaces #1d1f24,
+   DARK MODE palette (gateway tokens): page #121b28 (soft navy-dark —
+   brand blue in the dark, never pure black), surfaces #1d1f24,
    soft surfaces #26292e, ink #f0f2ed, ink-soft #c9cdc4, muted #9aa0a6,
-   hairline #2e3237. Link blue brightens to #0C96FE on dark. */
+   hairline #2e3237. Link blue brightens to #0C96FE on dark.
+   SHOP GROUND TINT (Jaber, 2026-12-04): the shop's ground is its own
+   very light brand blue in light mode (#edf2f8) and a soft navy-dark
+   in dark mode — deliberately NOT the admin's tokens (admin light
+   #eaf2fb, admin dark #0f1620). Research (fashion shops): subtly
+   tinted page canvas, pure white cards so product photos stay
+   seamless, tinted obsidian instead of pure black in dark mode.
+   Cards, prices and buttons are untouched by the tint. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Brand palette — decided by Jaber, 2026-11-29: blue + light black,
@@ -32,8 +40,8 @@
   --color-accent-deep: #ea580c;
   --color-accent-soft: #ffedd5;
   --color-accent-light: #fdba74;
-  --color-stone: #f4f5f2;
-  --color-stone-dark: #e8e9e3;
+  --color-stone: #edf2f8;
+  --color-stone-dark: #dde7f2;
   --color-ink: #1d1f24;
   --color-ink-soft: #3d444a;
   --color-muted: #636b73;
@@ -42,7 +50,7 @@
 
 @layer base {
   html {
-    background-color: #f4f5f2;
+    background-color: #edf2f8;
     color: #161a1d;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
@@ -50,7 +58,7 @@
   /* Dark canvas — same ink as the light text, so the page never flashes
      white when the stored theme is dark. */
   html.dark {
-    background-color: #161a1d;
+    background-color: #121b28;
     color: #f0f2ed;
     color-scheme: dark;
   }
