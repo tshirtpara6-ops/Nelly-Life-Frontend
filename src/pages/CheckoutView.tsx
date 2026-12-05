@@ -42,6 +42,7 @@ export default function CheckoutView({
   cart,
   site,
   settingsLoaded,
+  settingsCached,
   delivery,
   setDelivery,
   subtotal,
@@ -58,6 +59,12 @@ export default function CheckoutView({
   // false, site.developerMode is still the OFF default — resolving the
   // cart now would wrongly refuse every demo line as "not ready".
   settingsLoaded: boolean;
+  // True when a previous good settings fetch is cached (2026-12-04,
+  // shop round): cached values are real admin values, so checkout may
+  // proceed on them with an honest "server waking" note while the
+  // fresh fetch keeps retrying in the background — a down server no
+  // longer blocks ordering forever.
+  settingsCached: boolean;
   delivery: 'inside' | 'outside';
   setDelivery: (d: 'inside' | 'outside') => void;
   subtotal: number;
@@ -93,6 +100,14 @@ export default function CheckoutView({
   // cart is cleared on success, so the success page shows this snapshot
   // — the items actually ordered, never invented.
   const [submittedItems, setSubmittedItems] = useState<CartItem[] | null>(null);
+  // Receipt fetch state (2026-12-04, shop round): the old code ran
+  // fetchConfirmation().catch(() => null) and threw the result away,
+  // so a failed receipt left the success page silent. The phone that
+  // placed the order is kept so the receipt can be retried from the
+  // success page.
+  const [receiptFailed, setReceiptFailed] = useState(false);
+  const [receiptRetrying, setReceiptRetrying] = useState(false);
+  const [receiptPhone, setReceiptPhone] = useState('');
   // Display-only: mobile summary collapsed by default; "copied" tick
   // for the bKash/Nagad number. Neither touches order data.
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -184,12 +199,14 @@ export default function CheckoutView({
     setFieldErrors({});
     setMissing([]);
     if (busy !== 'idle') return;
-    // Settings still in flight (cold Render): site.developerMode is
-    // still the OFF default, so resolving now would wrongly refuse
-    // every demo line as "not ready" (2026-12-03). The button is
-    // disabled until settings land; this guard covers Enter-key
-    // submits. Say the server is waking — never a false product error.
-    if (!settingsLoaded) {
+    // Settings still in flight (cold Render) with NOTHING cached:
+    // site.developerMode is still the OFF default, so resolving now
+    // would wrongly refuse every demo line as "not ready" (2026-12-03).
+    // The button is disabled until settings land; this guard covers
+    // Enter-key submits. With CACHED settings (2026-12-04, shop round)
+    // the order proceeds on the cached values instead — the server is
+    // still waking, and the fresh fetch keeps retrying behind it.
+    if (!settingsLoaded && !settingsCached) {
       setError(t.serverWaking);
       return;
     }
@@ -309,18 +326,28 @@ export default function CheckoutView({
       // comment claiming otherwise was wrong).
       setPlaced(order);
       onOrderPlaced();
+      setReceiptPhone(phone.trim());
       // Stash the checkout phone for Track Order (H-P2-9): the Track Order
       // page prefills it from here — never in the URL. Key shared with
-      // TrackOrderPage: 'neyli-track-phone'.
+      // TrackOrderPage: 'neyli-track-phone'. localStorage (2026-12-04,
+      // shop round), not sessionStorage — the old session store emptied
+      // Track Order in a new tab.
       try {
-        sessionStorage.setItem('neyli-track-phone', phone.trim());
+        localStorage.setItem('neyli-track-phone', phone.trim());
       } catch {
         /* Private mode — Track Order will just ask for the number. */
       }
       // Best-effort: fetch the public receipt for the confirmation view.
       // The server requires the registered phone (P1-2) — without it the
-      // call 404s and simply returns null.
-      fetchConfirmation(order.orderCode, phone.trim()).catch(() => null);
+      // call 404s and simply returns null. (2026-12-04, shop round): the
+      // result is no longer thrown away — a failed receipt shows an
+      // honest "did not arrive, try again" note with a retry on the
+      // success page, instead of a silent empty/stale receipt.
+      fetchConfirmation(order.orderCode, phone.trim())
+        .then((receipt) => {
+          if (!receipt) setReceiptFailed(true);
+        })
+        .catch(() => setReceiptFailed(true));
     } catch (err) {
       setError(mapOrderError(err));
     } finally {
@@ -329,6 +356,18 @@ export default function CheckoutView({
   }
 
   if (placed) {
+    const retryReceipt = () => {
+      if (!receiptPhone || receiptRetrying) return;
+      setReceiptRetrying(true);
+      fetchConfirmation(placed.orderCode, receiptPhone)
+        .then((receipt) => {
+          if (receipt) setReceiptFailed(false);
+        })
+        .catch(() => {
+          /* Still failed — the note stays, the customer can retry again. */
+        })
+        .finally(() => setReceiptRetrying(false));
+    };
     return (
       <OrderSuccess
         t={t}
@@ -336,6 +375,9 @@ export default function CheckoutView({
         placed={placed}
         items={submittedItems}
         submittedTotal={submittedTotal}
+        receiptFailed={receiptFailed}
+        receiptRetrying={receiptRetrying}
+        onRetryReceipt={retryReceipt}
       />
     );
   }
@@ -666,13 +708,22 @@ export default function CheckoutView({
               submitting now would judge demo lines with the OFF
               default and flash a false "not ready" (2026-12-03). The
               button enables the moment fresh settings land — on a cold
-              server that is when it wakes, usually well under a minute. */}
-          {(busy === 'resolving' || !settingsLoaded) && (
+              server that is when it wakes, usually well under a minute.
+              With CACHED settings (2026-12-04, shop round) it enables
+              on the cached values instead, with an honest note — the
+              fresh fetch keeps retrying behind it. */}
+          {busy === 'resolving' && (
+            <p className="text-sm text-muted dark:text-[#9aa0a6]">{t.resolvingProducts}</p>
+          )}
+          {!settingsLoaded && !settingsCached && (
             <p className="text-sm text-muted dark:text-[#9aa0a6]">{t.resolvingProducts} {t.serverWaking}</p>
+          )}
+          {!settingsLoaded && settingsCached && (
+            <p className="text-sm font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.cachedSettingsNote}</p>
           )}
           <button
             type="submit"
-            disabled={busy !== 'idle' || !settingsLoaded}
+            disabled={busy !== 'idle' || (!settingsLoaded && !settingsCached)}
             className="flex min-h-14 w-full items-center justify-center gap-2 rounded-full bg-accent px-6 py-4 text-base font-bold text-white shadow-lg shadow-accent/25 transition hover:bg-accent-deep disabled:opacity-60"
           >
             <Lock size={18} />
@@ -686,6 +737,10 @@ export default function CheckoutView({
               t.placingOrder
             )}
           </button>
+          {/* The button total is only an estimate (2026-12-04, shop
+              round): the server applies the authoritative delivery /
+              free-delivery numbers, so the confirmation can differ. */}
+          <p className="text-center text-xs text-muted dark:text-[#9aa0a6]">{t.estimateTotalNote}</p>
           <p className="text-center text-xs text-muted dark:text-[#9aa0a6]">{t.trustLine}</p>
         </form>
 
@@ -699,7 +754,7 @@ export default function CheckoutView({
           >
             <span className="font-semibold">{t.orderSummary}</span>
             <span className="flex items-center gap-2">
-              <span className="taka text-sm font-bold text-accent-deep">{formatTaka(total)}</span>
+              <span className="taka text-sm font-bold text-royal-deep dark:text-royal-bright">{formatTaka(total)}</span>
               <ChevronDown size={18} className={`transition-transform lg:hidden ${summaryOpen ? 'rotate-180' : ''}`} />
             </span>
           </button>
@@ -746,8 +801,11 @@ export default function CheckoutView({
               )}
               <div className="flex justify-between border-t border-line pt-2 text-base dark:border-[#2e3237]">
                 <dt className="font-bold">{t.total}</dt>
-                <dd className="taka font-bold text-accent-deep">{formatTaka(total)}</dd>
+                <dd className="taka font-bold text-royal-deep dark:text-royal-bright">{formatTaka(total)}</dd>
               </div>
+              {/* The summary total is only an estimate (2026-12-04, shop
+                  round): the server confirms the final total. */}
+              <p className="mt-1.5 text-xs leading-relaxed text-muted dark:text-[#9aa0a6]">{t.estimateTotalNote}</p>
             </dl>
             <p className="mt-4 rounded-xl bg-[#f0fdf4] px-3 py-2.5 text-xs font-semibold leading-relaxed text-[#15803d] dark:bg-[#14532d]/40 dark:text-[#86efac]">
               {t.deliveryPromise}
