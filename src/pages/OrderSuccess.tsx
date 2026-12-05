@@ -21,12 +21,21 @@ export default function OrderSuccess({
   placed,
   items,
   submittedTotal,
+  receiptFailed,
+  receiptRetrying,
+  onRetryReceipt,
 }: {
   t: Record<string, string>;
   lang: Lang;
   placed: PlacedOrder;
   items: CartItem[] | null;
   submittedTotal: number | null;
+  /** The post-order receipt fetch failed (2026-12-04, shop round):
+      the numbers above come from the order itself, but the server
+      receipt could not be fetched — say so, with a retry. */
+  receiptFailed?: boolean;
+  receiptRetrying?: boolean;
+  onRetryReceipt?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -158,7 +167,7 @@ export default function OrderSuccess({
           </div>
           <div className="flex justify-between gap-4 border-t border-line pt-3 text-base dark:border-[#2e3237]">
             <dt className="font-bold">{t.orderTotalLabel}</dt>
-            <dd className="taka font-bold text-accent-deep">{formatTaka(placed.totalAmount)}</dd>
+            <dd className="taka font-bold text-royal-deep dark:text-royal-bright">{formatTaka(placed.totalAmount)}</dd>
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-muted dark:text-[#9aa0a6]">{t.paymentMethod}</dt>
@@ -192,6 +201,25 @@ export default function OrderSuccess({
               ? `দাম আপডেট হয়েছে — অর্ডারের সময় মোট ছিল ${formatTaka(submittedTotal)}, সার্ভারের হিসাবে এখন ${formatTaka(placed.totalAmount)}।`
               : `Price updated — the total was ${formatTaka(submittedTotal)} when you ordered; the server total is ${formatTaka(placed.totalAmount)}.`}
           </p>
+        )}
+        {/* Receipt fetch failed after a successful order (2026-12-04,
+            shop round): the numbers above are the order's own, but the
+            server receipt did not arrive — say so honestly, with a
+            retry, instead of a silent empty/stale receipt. */}
+        {receiptFailed && (
+          <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-900 dark:bg-amber-950/40" role="alert">
+            <p className="text-xs font-semibold leading-relaxed text-amber-800 dark:text-amber-300">{t.receiptFailed}</p>
+            {onRetryReceipt && (
+              <button
+                type="button"
+                onClick={onRetryReceipt}
+                disabled={receiptRetrying === true}
+                className="mt-2 inline-flex min-h-9 items-center rounded-full bg-royal px-4 text-xs font-bold text-white disabled:opacity-60"
+              >
+                {receiptRetrying ? t.resolvingProducts : t.tryAgain}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
