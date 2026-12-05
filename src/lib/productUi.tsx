@@ -33,6 +33,7 @@ export function ProductCard({
   product,
   onAdd,
   added,
+  addedDetail,
   demoNote,
   badge,
   layout,
@@ -43,6 +44,10 @@ export function ProductCard({
   product: Product;
   onAdd: (p: Product) => void;
   added: boolean;
+  /** Which colour/size the quick-add just put in the cart (2026-12-04,
+      shop round): the card must say so — a silent first-colour pick
+      can order the wrong colour. Shown only while `added` is true. */
+  addedDetail?: { color: string; colorBn: string; size: string };
   demoNote: boolean;
   badge?: string;
   layout: 'home' | 'shop';
@@ -60,6 +65,11 @@ export function ProductCard({
   // customer with "প্রস্তুত নয়". The 5 built-in demos are NOT
   // fillers and keep their quick-add.
   const filler = isDemoFiller(product);
+  // Lasting "not yet" mark (2026-12-04, shop round): a built-in demo
+  // product in live mode has inert buttons, but the old card showed no
+  // lasting mark — only a 2.5s note after a tap. Fillers already carry
+  // their "শীঘ্রই আসছে" button, so they need no second mark.
+  const demoNotYet = product.demo === true && !site.developerMode && !filler;
   // "Free Delivery" tag — only when the switch is ON and this product
   // alone reaches the free-delivery threshold (subtotal-based; 4 of the
   // 5 do today) OR the product itself is flagged free-delivery in admin
@@ -107,7 +117,7 @@ export function ProductCard({
             </span>
           )}
           <div className="mt-2 flex items-end justify-between gap-2">
-            <p className="taka text-base font-bold text-pine dark:text-[#f0f2ed]">
+            <p className="taka text-base font-bold text-royal-deep dark:text-royal-bright">
               {formatTaka(product.price)}
               {disc && (
                 <>
@@ -147,6 +157,16 @@ export function ProductCard({
               </button>
             )}
           </div>
+          {added && addedDetail && (
+            <p className="mt-2 text-xs font-semibold text-[#15803d] dark:text-[#86efac]">
+              {lang === 'bn'
+                ? `যোগ হয়েছে: ${addedDetail.colorBn} · ${addedDetail.size}`
+                : `Added: ${addedDetail.color} · ${addedDetail.size}`}
+            </p>
+          )}
+          {demoNotYet && (
+            <p className="mt-2 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.notYetAvailable}</p>
+          )}
           {demoNote && (
             <p className="mt-2 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">
               {lang === 'bn' ? 'এই পণ্যটি এখনো পাওয়া যাচ্ছে না' : 'Not available yet'}
@@ -186,7 +206,7 @@ export function ProductCard({
         </a>
         <p className="mt-1 text-xs text-muted dark:text-[#9aa0a6]">{product.fabric}</p>
         <div className="mt-3 flex items-center justify-between gap-2">
-          <p className="taka text-sm font-bold text-accent-deep">{formatTaka(product.price)}</p>
+          <p className="taka text-sm font-bold text-royal-deep dark:text-royal-bright">{formatTaka(product.price)}</p>
           <span className="rounded-full bg-stone px-2.5 py-1 text-[11px] font-semibold text-ink-soft dark:bg-[#26292e] dark:text-[#c9cdc4]">
             {product.sizes.join(' · ')}
           </span>
@@ -212,6 +232,16 @@ export function ProductCard({
             {t.viewProduct}
           </a>
         </div>
+        {added && addedDetail && (
+          <p className="mt-3 text-xs font-semibold text-[#15803d] dark:text-[#86efac]">
+            {lang === 'bn'
+              ? `যোগ হয়েছে: ${addedDetail.colorBn} · ${addedDetail.size}`
+              : `Added: ${addedDetail.color} · ${addedDetail.size}`}
+          </p>
+        )}
+        {demoNotYet && (
+          <p className="mt-3 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">{t.notYetAvailable}</p>
+        )}
         {demoNote && (
           <p className="mt-3 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24]">
             {lang === 'bn' ? 'এই পণ্যটি এখনো পাওয়া যাচ্ছে না' : 'Not available yet'}
